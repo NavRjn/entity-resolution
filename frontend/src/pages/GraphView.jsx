@@ -16,16 +16,17 @@ const NODE_H = 30
 const ROWS = 12
 const COL_GAP = 150
 
+/** Callback-ref sizing: the container only exists after the run has loaded, so an effect on a plain ref would never attach. */
 function useElementSize() {
-  const ref = useRef(null)
+  const [el, setEl] = useState(null)
   const [size, setSize] = useState({ w: 800, h: 600 })
   useEffect(() => {
-    if (!ref.current) return
+    if (!el) return
     const ro = new ResizeObserver(([e]) => setSize({ w: Math.floor(e.contentRect.width), h: Math.floor(e.contentRect.height) }))
-    ro.observe(ref.current)
+    ro.observe(el)
     return () => ro.disconnect()
-  }, [])
-  return [ref, size]
+  }, [el])
+  return [setEl, size, el]
 }
 
 /** Resolved theme colours for canvas drawing, refreshed when the light/dark class flips. */
@@ -57,7 +58,7 @@ export default function GraphView() {
   const { runId } = useParams()
   const run = useRun(runId)
   const fgRef = useRef()
-  const [wrapRef, size] = useElementSize()
+  const [setWrap, size, wrapEl] = useElementSize()
   const pal = usePalette()
 
   const [layout, setLayout] = useState("layered")
@@ -160,7 +161,7 @@ export default function GraphView() {
   }
 
   const exportPng = () => {
-    const canvas = wrapRef.current?.querySelector("canvas")
+    const canvas = wrapEl?.querySelector("canvas")
     if (!canvas) return
     const out = Object.assign(document.createElement("canvas"), { width: canvas.width, height: canvas.height })
     const ctx = out.getContext("2d")
@@ -298,7 +299,7 @@ export default function GraphView() {
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 sm:px-6 lg:flex-row">
-          <div ref={wrapRef} className="relative min-h-[360px] min-w-0 flex-1 overflow-hidden rounded-xl border bg-card shadow-xs">
+          <div ref={setWrap} className="relative min-h-[360px] min-w-0 flex-1 overflow-hidden rounded-xl border bg-card shadow-xs">
             {nodeCount === 0 ? (
               <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
                 {run.relationships.length === 0 ? "No relationships were extracted for this run, so there is nothing to connect." : "No nodes match the current filters."}
