@@ -11,18 +11,18 @@ export async function getJSON(path) {
   return r.json()
 }
 
-/** Fetch-on-mount hook: { data, error, loading }. Refetches when `path` changes. */
+/** Fetch-on-mount hook: { data, error, loading }. Refetches when `path` changes (a stale result is never shown for a new path). */
 export function useApi(path) {
-  const [state, setState] = useState({ data: null, error: null, loading: true })
+  const [result, setResult] = useState({ path: null, data: null, error: null })
   useEffect(() => {
     let live = true
-    setState((s) => ({ ...s, loading: true, error: null }))
     getJSON(path)
-      .then((data) => live && setState({ data, error: null, loading: false }))
-      .catch((error) => live && setState({ data: null, error, loading: false }))
+      .then((data) => live && setResult({ path, data, error: null }))
+      .catch((error) => live && setResult({ path, data: null, error }))
     return () => {
       live = false
     }
   }, [path])
-  return state
+  const ready = result.path === path
+  return { data: ready ? result.data : null, error: ready ? result.error : null, loading: !ready }
 }

@@ -133,3 +133,10 @@ export function batchOf(runId) {
   const i = (runId || "").indexOf("__")
   return i > 0 ? runId.slice(0, i) : null
 }
+
+/** { type: count } over a list of entities (types normalised to the ontology). */
+export function countTypes(entities) {
+  const out = {}
+  for (const e of entities || []) out[typeKey(e.entity_type)] = (out[typeKey(e.entity_type)] || 0) + 1
+  return out
+}

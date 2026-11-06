@@ -1,6 +1,6 @@
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
-import { TYPE_ORDER, relStyle, typeKey, typeStyle } from "@/lib/entities"
+import { TYPE_ORDER, relStyle, typeStyle } from "@/lib/entities"
 
 export function PageHeader({ eyebrow, title, description, actions, className }) {
   return (
@@ -77,12 +77,6 @@ export function TypeBar({ counts, className, height = 6 }) {
       ))}
     </div>
   )
-}
-
-export function countTypes(entities) {
-  const out = {}
-  for (const e of entities || []) out[typeKey(e.entity_type)] = (out[typeKey(e.entity_type)] || 0) + 1
-  return out
 }
 
 export function TypeLegend({ counts, className }) {

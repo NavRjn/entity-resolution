@@ -8,6 +8,24 @@ import { citationLink, anchoredCitations, typeStyle } from "@/lib/entities"
 
 /** Ctrl/Cmd+K quick switcher: pages, runs, and (inside a run) its entities. Hand-rolled on the radix Dialog. */
 export default function CommandPalette({ open, onOpenChange }) {
+  return (
+    <Dialog.Root open={open} onOpenChange={onOpenChange}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-foreground/20 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=open]:fade-in-0" />
+        <Dialog.Content
+          aria-describedby={undefined}
+          className="fixed left-1/2 top-[14vh] z-50 w-[min(92vw,560px)] -translate-x-1/2 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
+        >
+          <Dialog.Title className="sr-only">Quick switcher</Dialog.Title>
+          {/* mounted only while open, so query and selection reset on every open */}
+          <PaletteBody close={() => onOpenChange(false)} />
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
+
+function PaletteBody({ close }) {
   const navigate = useNavigate()
   const { pathname } = useLocation()
   const runId = /^\/runs\/([^/]+)/.exec(pathname)?.[1]
@@ -19,13 +37,13 @@ export default function CommandPalette({ open, onOpenChange }) {
   const [entities, setEntities] = useState([])
 
   useEffect(() => {
-    if (!open) return
-    setQuery("")
-    setActive(0)
-    getJSON("/api/runs").then(setRuns).catch(() => setRuns([]))
-    if (inRun) getJSON(`/api/runs/${inRun}`).then((d) => setEntities(d.entities || [])).catch(() => setEntities([]))
-    else setEntities([])
-  }, [open, inRun])
+    let live = true
+    getJSON("/api/runs").then((d) => live && setRuns(d)).catch(() => {})
+    if (inRun) getJSON(`/api/runs/${inRun}`).then((d) => live && setEntities(d.entities || [])).catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [inRun])
 
   const items = useMemo(() => {
     const pages = [
@@ -42,14 +60,16 @@ export default function CommandPalette({ open, onOpenChange }) {
         { id: "r-graph", group: "This run", label: "Graph", icon: GitFork, to: `/runs/${inRun}/graph` }
       )
     }
-    const ents = entities.map((e) => ({
-      id: `e-${e.entity_id}`,
-      group: "Entities in this run",
-      label: e.canonical_name,
-      hint: typeStyle(e.entity_type).label,
-      icon: Users,
-      to: citationLink(inRun, e, anchoredCitations(e)[0]?.index ?? 0),
-    }))
+    const ents = inRun
+      ? entities.map((e) => ({
+          id: `e-${e.entity_id}`,
+          group: "Entities in this run",
+          label: e.canonical_name,
+          hint: typeStyle(e.entity_type).label,
+          icon: Users,
+          to: citationLink(inRun, e, anchoredCitations(e)[0]?.index ?? 0),
+        }))
+      : []
     const rs = runs.slice(0, 200).map((r) => ({
       id: `run-${r.run_id}`,
       group: "Runs",
@@ -65,7 +85,7 @@ export default function CommandPalette({ open, onOpenChange }) {
   }, [query, runs, entities, inRun])
 
   const go = (item) => {
-    onOpenChange(false)
+    close()
     navigate(item.to)
   }
 
@@ -84,55 +104,45 @@ export default function CommandPalette({ open, onOpenChange }) {
 
   let lastGroup = null
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-foreground/20 backdrop-blur-[2px] data-[state=open]:animate-in data-[state=open]:fade-in-0" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          onKeyDown={onKeyDown}
-          className="fixed left-1/2 top-[14vh] z-50 w-[min(92vw,560px)] -translate-x-1/2 overflow-hidden rounded-xl border bg-popover text-popover-foreground shadow-2xl data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95"
-        >
-          <Dialog.Title className="sr-only">Quick switcher</Dialog.Title>
-          <div className="flex items-center gap-2 border-b px-3">
-            <Search className="size-4 text-muted-foreground" />
-            <input
-              autoFocus
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value)
-                setActive(0)
-              }}
-              placeholder="Jump to a run, page or entity…"
-              className="h-11 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-            />
-            <kbd className="rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground">Esc</kbd>
-          </div>
-          <div className="scroll-thin max-h-[50vh] overflow-y-auto p-1.5">
-            {items.length === 0 && <div className="px-3 py-8 text-center text-sm text-muted-foreground">No matches</div>}
-            {items.map((item, i) => {
-              const header = item.group !== lastGroup ? item.group : null
-              lastGroup = item.group
-              const Icon = item.icon
-              return (
-                <div key={item.id}>
-                  {header && <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{header}</div>}
-                  <button
-                    onMouseMove={() => setActive(i)}
-                    onClick={() => go(item)}
-                    ref={(el) => i === active && el?.scrollIntoView({ block: "nearest" })}
-                    className={`flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm ${i === active ? "bg-accent text-accent-foreground" : ""}`}
-                  >
-                    <Icon className="size-4 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{item.label}</span>
-                    {item.hint && <span className="ml-auto truncate pl-3 font-mono text-[11px] text-muted-foreground">{item.hint}</span>}
-                    {i === active && !item.hint && <CornerDownLeft className="ml-auto size-3.5 text-muted-foreground" />}
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <div onKeyDown={onKeyDown}>
+      <div className="flex items-center gap-2 border-b px-3">
+        <Search className="size-4 text-muted-foreground" />
+        <input
+          autoFocus
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value)
+            setActive(0)
+          }}
+          placeholder="Jump to a run, page or entity…"
+          className="h-11 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+        />
+        <kbd className="rounded border px-1.5 py-0.5 text-[10px] text-muted-foreground">Esc</kbd>
+      </div>
+      <div className="scroll-thin max-h-[50vh] overflow-y-auto p-1.5">
+        {items.length === 0 && <div className="px-3 py-8 text-center text-sm text-muted-foreground">No matches</div>}
+        {items.map((item, i) => {
+          const header = item.group !== lastGroup ? item.group : null
+          lastGroup = item.group
+          const Icon = item.icon
+          return (
+            <div key={item.id}>
+              {header && <div className="px-2 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">{header}</div>}
+              <button
+                onMouseMove={() => setActive(i)}
+                onClick={() => go(item)}
+                ref={(el) => i === active && el?.scrollIntoView({ block: "nearest" })}
+                className={`flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-sm ${i === active ? "bg-accent text-accent-foreground" : ""}`}
+              >
+                <Icon className="size-4 shrink-0 text-muted-foreground" />
+                <span className="truncate">{item.label}</span>
+                {item.hint && <span className="ml-auto truncate pl-3 font-mono text-[11px] text-muted-foreground">{item.hint}</span>}
+                {i === active && !item.hint && <CornerDownLeft className="ml-auto size-3.5 text-muted-foreground" />}
+              </button>
+            </div>
+          )
+        })}
+      </div>
+    </div>
   )
 }
