@@ -69,7 +69,10 @@ def test_list_runs_reports_manifest_fields(client, legacy_run):
 def test_list_runs_tolerates_dir_without_manifest(client, workspace):
     (workspace / "outputs" / "half_done").mkdir()
     runs = client.get("/api/runs").json()
-    assert runs == [{"run_id": "half_done", "source_file": None, "created_at": None, "status": "pending"}]
+    assert len(runs) == 1
+    assert {k: runs[0][k] for k in ("run_id", "source_file", "created_at", "status")} == {
+        "run_id": "half_done", "source_file": None, "created_at": None, "status": "pending"}
+    assert runs[0]["n_entities"] is None and runs[0]["cost_usd"] is None and runs[0]["types"] == {}
 
 
 def test_get_run_pending_before_output(client, workspace):
@@ -133,3 +136,41 @@ def test_run_document_pdf_without_document_txt_is_415_not_500(client, workspace)
     pdf.write_bytes(b"%PDF-1.4 \xff\xfe")
     (d / "manifest.json").write_text('{"run_id": "r2", "source_file": "%s"}' % str(pdf).replace("\\", "/"), encoding="utf-8")
     assert client.get("/api/runs/r2/document").status_code == 415
+
+
+# ---------- run summaries and overview ----------
+def test_list_runs_reports_summary_fields(client, legacy_run, workspace):
+    (workspace / "outputs" / legacy_run / "ops.json").write_text(
+        '{"backend": "docling", "latency_s": 12.5, "llm": {"cost_usd": 0.25, "by_model": {"gpt-4o": {}}},'
+        ' "meta": {"dataset": "ler"}, "git": {"sha": "abc1234"}}', encoding="utf-8")
+    run = client.get("/api/runs").json()[0]
+    assert run["source_name"] == "abcd1234_doc.txt"
+    assert (run["n_entities"], run["n_relationships"]) == (2, 1)
+    assert run["types"] == {"company": 1, "agreement": 1}
+    assert (run["cost_usd"], run["latency_s"], run["backend"]) == (0.25, 12.5, "docling")
+    assert (run["dataset"], run["model"], run["git_sha"]) == ("ler", "gpt-4o", "abc1234")
+
+
+def test_list_runs_summary_without_ops_is_null(client, legacy_run):
+    run = client.get("/api/runs").json()[0]
+    assert run["n_entities"] == 2
+    assert run["cost_usd"] is None and run["latency_s"] is None and run["dataset"] is None
+
+
+def test_overview_empty(client):
+    body = client.get("/api/overview").json()
+    assert body["history"] == []
+    assert body["totals"] == {"runs": 0, "completed": 0, "failed": 0, "entities": 0, "relationships": 0, "cost_usd": 0.0}
+
+
+def test_overview_totals_and_history(client, legacy_run, workspace):
+    (workspace / "outputs" / legacy_run / "ops.json").write_text('{"llm": {"cost_usd": 0.5}}', encoding="utf-8")
+    (workspace / "metrics").mkdir()
+    (workspace / "metrics" / "history.csv").write_text(
+        "timestamp,eval_id,dataset,backend,model,git_sha,n_docs,entity_f1_lenient,relation_f1_strict,cost_usd\n"
+        "2026-01-01T00:00:00,e1,ler,docling,gpt-4o,abc,5,0.5,,0.45\n", encoding="utf-8")
+    body = client.get("/api/overview").json()
+    assert body["totals"] == {"runs": 1, "completed": 1, "failed": 0, "entities": 2, "relationships": 1, "cost_usd": 0.5}
+    assert body["history"][0]["entity_f1_lenient"] == 0.5
+    assert body["history"][0]["relation_f1_strict"] is None
+    assert body["history"][0]["dataset"] == "ler"

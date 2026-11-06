@@ -125,6 +125,41 @@ def _run_status(run_dir: Path) -> tuple[str, str | None]:
     return "pending", None
 
 
+def _read_json(path: Path) -> dict:
+    """Parsed JSON object, or {} when the file is missing or unreadable (old/partial runs must still list)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _run_summary(run_dir: Path) -> dict:
+    """Null-safe summary fields for the run list: counts from output.json, cost/latency/backend from ops.json."""
+    output = _read_json(run_dir / "output.json")
+    ops = _read_json(run_dir / "ops.json")
+    llm = ops.get("llm") or {}
+    models = list((llm.get("by_model") or {}).keys())
+    entities = output.get("entities")
+    relationships = output.get("relationships")
+    types: dict[str, int] = {}
+    for e in entities or []:
+        t = str(e.get("entity_type") or "other").lower()
+        t = "other" if t == "otherentity" else t
+        types[t] = types.get(t, 0) + 1
+    return {
+        "n_entities": len(entities) if entities is not None else None,
+        "n_relationships": len(relationships) if relationships is not None else None,
+        "types": types,
+        "cost_usd": llm.get("cost_usd"),
+        "latency_s": ops.get("latency_s"),
+        "backend": ops.get("backend"),
+        "dataset": (ops.get("meta") or {}).get("dataset"),
+        "model": models[0] if models else None,
+        "git_sha": (ops.get("git") or {}).get("sha"),
+    }
+
+
 @app.get("/api/runs")
 def list_runs():
 
@@ -140,16 +175,60 @@ def list_runs():
                 manifest = json.load(f)
 
         status, _ = _run_status(run_dir)
+        source_file = manifest.get("source_file")
 
         runs.append(
             {
                 "run_id": run_dir.name,
-                "source_file": manifest.get("source_file"),
+                "source_file": source_file,
+                "source_name": Path(str(source_file).replace("\\", "/")).name if source_file else None,
                 "created_at": manifest.get("created_at"),
-                "status": status
+                "status": status,
+                **_run_summary(run_dir),
             }
         )
     return runs
+
+
+HISTORY_CSV = Path("metrics") / "history.csv"
+_HISTORY_NUMERIC = (
+    "n_docs", "entity_f1_strict", "entity_f1_lenient", "entity_precision", "entity_recall",
+    "relation_f1_strict", "relation_f1_undirected", "relation_f1_pair", "latency_s", "cost_usd",
+)
+
+
+@app.get("/api/overview")
+def get_overview():
+    """Totals across saved runs plus the evalkit history (metrics/history.csv) for the home page trend."""
+    import csv
+
+    totals = {"runs": 0, "completed": 0, "failed": 0, "entities": 0, "relationships": 0, "cost_usd": 0.0}
+    for run_dir in OUTPUT_DIR.iterdir():
+        if not run_dir.is_dir():
+            continue
+        status, _ = _run_status(run_dir)
+        s = _run_summary(run_dir)
+        totals["runs"] += 1
+        if status in ("completed", "failed"):
+            totals[status] += 1
+        totals["entities"] += s["n_entities"] or 0
+        totals["relationships"] += s["n_relationships"] or 0
+        totals["cost_usd"] += s["cost_usd"] or 0.0
+    totals["cost_usd"] = round(totals["cost_usd"], 4)
+
+    history = []
+    if HISTORY_CSV.exists():
+        with HISTORY_CSV.open(encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                for k in _HISTORY_NUMERIC:
+                    try:
+                        row[k] = float(row[k]) if row.get(k) not in (None, "") else None
+                    except ValueError:
+                        row[k] = None
+                history.append(
+                    {k: row.get(k) for k in ("timestamp", "eval_id", "dataset", "backend", "model", "git_sha", *_HISTORY_NUMERIC)}
+                )
+    return {"totals": totals, "history": history}
 
 
 def _normalize_run(data: dict) -> dict:
