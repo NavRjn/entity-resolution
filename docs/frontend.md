@@ -1,8 +1,8 @@
 # Frontend
 
-React 19 + Vite 8 + react-router 7. UI kits: MUI 9 (Uploads, UploadNew, RunCreating, GraphView) and shadcn/Tailwind 4 (Runs, RunDetail, Relationships, Document). Graph: `react-force-graph-2d`. Markdown: `react-markdown` with `rehype-raw` / `rehype-sanitize`.
+React 19 + Vite 8 + react-router 7, styled with Tailwind 4 and shadcn-style primitives (`src/components/ui/`). One design language throughout: a light-first "paper" palette with a minimal dark mode (toggle in the top bar, remembered in `localStorage`), Geist for the UI, a serif reading face for document text. Graph: `react-force-graph-2d` (canvas, custom painters). Grid: `@tanstack/react-table`. Panes: `react-resizable-panels`. MUI is no longer used by any page.
 
-The API base URL is hard-coded to `http://localhost:8000` in each page.
+The API base URL lives in `src/lib/api.js` (`API`, `getJSON`, `useApi`); pages never hard-code it.
 
 ## Run it
 
@@ -14,29 +14,39 @@ npm run build
 npm run lint
 ```
 
+## Shell
+
+`components/AppShell.jsx`: sidebar (Overview, Runs, Uploads, New analysis), breadcrumb top bar, theme toggle, and a **Ctrl/Cmd+K quick switcher** (`CommandPalette.jsx`) for pages, runs and, inside a run, its entities. Below `md` the sidebar collapses to icons in the top bar.
+
 ## Routes (`src/App.jsx`)
 
-| Route | Page | API calls | What it shows |
-|---|---|---|---|
-| `/uploads` | `Uploads.jsx` | `GET /api/uploads` | Uploaded files; "create run" per file |
-| `/uploads/new` | `UploadNew.jsx` | `POST /api/uploads` | Drag-and-drop zone (`.txt` only) |
-| `/runs/creating` | `RunCreating.jsx` | `POST /api/uploads/{id}/run`, then `GET /api/runs/{id}` every 2 s | Spinner until `status === "completed"`, then redirects |
-| `/runs` | `Runs.jsx` | `GET /api/runs` | Searchable run list |
-| `/runs/:runId` | `RunDetail.jsx` | `GET /api/runs/{id}` | Summary cards and entity table with type badges |
-| `/runs/:runId/relationships` | `Relationships.jsx` | `GET /api/runs/{id}` | Source, type, target table (ids resolved to names) with filter |
-| `/runs/:runId/document` | `Document.jsx` | `GET /api/runs/{id}`, `GET /api/runs/{id}/document` | Source text (plain, markdown or HTML) with entity names highlighted |
-| `/runs/:runId/graph` | `GraphView.jsx` | `GET /api/runs/{id}/graph` | Force-directed graph, colour by type, click a node to open the document at that entity |
+| Route | Page | What it shows |
+|---|---|---|
+| `/` | `Home.jsx` | KPI strip, extraction-quality trend from evalkit history (per dataset, hover shows the git sha), recent runs, latest evaluation per dataset |
+| `/runs` | `Runs.jsx` | Sortable, filterable run table (cost, time, type mix); evaluation batches (`<batch>__<doc>`) group into expandable rows |
+| `/runs/:id` | `RunDetail.jsx` | Run header, composition bar, entities as a **Sheet** (grid) or **Cards**, entity inspector |
+| `/runs/:id/relationships` | `Relationships.jsx` | Relationship **Sheet** and an **adjacency Matrix**, evidence panel |
+| `/runs/:id/document` | `Document.jsx` | Outline / paper-style reader / inspector panes, per-type highlight toggles, citation minimap |
+| `/runs/:id/graph` | `GraphView.jsx` | Layered (default) or force graph, filters, search, inspector, PNG export |
+| `/uploads`, `/uploads/new` | `Uploads.jsx`, `UploadNew.jsx` | File list and drop zone (`.txt .md .pdf .docx`) |
+| `/runs/creating` | `RunCreating.jsx` | Progress stepper; polls the run and shows failures |
 
-Clicking an entity row opens `/runs/:id/document?entity=<name>`, which scrolls to and flashes the first matching highlight.
+## Shared pieces
+
+- `components/DataGrid.jsx`: spreadsheet grid. Sticky header and row numbers, sortable and resizable columns, per-column filters (text, numeric `>5 <=2 =3`, select), column visibility, cell cursor (arrows, Shift to extend, Enter opens the row), **Ctrl+C copies the selection as TSV**, CSV export. Column `meta`: `{ filter: "text"|"num"|"select", options, text, align }`.
+- `components/EntityInspector.jsx`: aliases, every citation (links into the document), incoming/outgoing relationships. Used by entities, document and graph views.
+- `components/RunHeader.jsx` / `RunNav.jsx` / `RunGate.jsx`: run title and provenance, the view tabs, and loading/failed/pending states.
+- `components/kit.jsx`: `PageHeader`, `StatTile`, `Sparkline`, `TypeBadge`, `RelBadge`, `TypeBar`, `StatusPill`, `EmptyState`, skeletons.
+- `lib/entities.js`: type and relationship palettes (`TYPE_STYLE`, `REL_STYLE`), citation helpers, formatters. `lib/useRun.js`: one run's payload with entity lookup and relationship degree.
 
 ## Data flow
 
-Upload page → `POST /api/uploads` (gets `upload_id`) → router state → `RunCreating` starts the run and polls → `/runs/:id` once `output.json` exists. All result pages read the same `entities` / `relationships` payload, except the graph page which reads the server-built `{nodes, edges}`.
+`POST /api/uploads` -> router state -> `RunCreating` starts the run and polls -> `/runs/:id`. Result pages read `GET /api/runs/{id}` (entities, relationships) and `GET /api/runs/{id}/summary` (header metadata); the document page also reads `/document`. The home page reads `/api/overview` and `/api/runs`.
+
+`tests/test_frontend_contract.py` checks every `/api` call in `src/` (fetch, `getJSON`, `useApi`, `${API}` links) against the FastAPI routes.
 
 ## Known rough edges
 
-- The graph page has no navigation link; open `/runs/<id>/graph` directly.
-- Polling stops only on `completed`; there is no error state.
-- `UploadNew.jsx` makes a dead `POST /api/runs` call (405) before navigating; it is harmless.
-- Type-based UI (summary counts) compares lowercase types, while docling runs emit `Company`, `Person`, etc.
-- Lint reports pre-existing style errors; the build passes. Details in [`tests/known-issues.md`](tests/known-issues.md).
+- The production bundle is a single ~1 MB chunk (no code splitting yet).
+- The document page highlights from citation offsets; runs with no anchored citations fall back to name matching.
+- Lint reports pre-existing errors in the shadcn primitives, `main.jsx` and `vite.config.js`; the build passes. Details in [`tests/known-issues.md`](tests/known-issues.md).
