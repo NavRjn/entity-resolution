@@ -1,225 +1,422 @@
-import { useEffect, useState, useRef } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import ForceGraph2D from "react-force-graph-2d"
-import { useParams, useNavigate } from "react-router-dom"
-import { Box, Typography } from "@mui/material"
-import * as d3 from "d3-force"
+import { useParams } from "react-router-dom"
+import { Download, Maximize2, Search } from "lucide-react"
+
+import EntityInspector from "@/components/EntityInspector"
+import RunGate from "@/components/RunGate"
 import RunNav from "@/components/RunNav"
-import { TYPE_STYLE } from "@/lib/entities"
+import { Button } from "@/components/ui/button"
+import { TYPE_ORDER, REL_ORDER, relStyle, typeKey, typeStyle } from "@/lib/entities"
+import { useRun } from "@/lib/useRun"
+import { cn } from "@/lib/utils"
+
+const NODE_W = 190
+const NODE_H = 30
+const ROWS = 12
+const COL_GAP = 150
+
+function useElementSize() {
+  const ref = useRef(null)
+  const [size, setSize] = useState({ w: 800, h: 600 })
+  useEffect(() => {
+    if (!ref.current) return
+    const ro = new ResizeObserver(([e]) => setSize({ w: Math.floor(e.contentRect.width), h: Math.floor(e.contentRect.height) }))
+    ro.observe(ref.current)
+    return () => ro.disconnect()
+  }, [])
+  return [ref, size]
+}
+
+/** Resolved theme colours for canvas drawing, refreshed when the light/dark class flips. */
+function usePalette() {
+  const read = () => {
+    const s = getComputedStyle(document.documentElement)
+    const v = (n) => s.getPropertyValue(n).trim()
+    return { fg: v("--foreground"), card: v("--card"), border: v("--border"), muted: v("--muted-foreground"), bg: v("--background") }
+  }
+  const [p, setP] = useState(read)
+  useEffect(() => {
+    const mo = new MutationObserver(() => setP(read()))
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] })
+    return () => mo.disconnect()
+  }, [])
+  return p
+}
+
+/** Point where the ray from a node's centre toward (tx,ty) leaves its rectangle. */
+function rectEdge(cx, cy, tx, ty) {
+  const dx = tx - cx
+  const dy = ty - cy
+  if (!dx && !dy) return { x: cx, y: cy }
+  const t = Math.min(dx ? NODE_W / 2 / Math.abs(dx) : Infinity, dy ? NODE_H / 2 / Math.abs(dy) : Infinity)
+  return { x: cx + dx * t, y: cy + dy * t }
+}
 
 export default function GraphView() {
   const { runId } = useParams()
-  const navigate = useNavigate()
+  const run = useRun(runId)
   const fgRef = useRef()
+  const [wrapRef, size] = useElementSize()
+  const pal = usePalette()
 
-  const [graph, setGraph] = useState({ nodes: [], links: [] })
-  const [loading, setLoading] = useState(true)
-  const [hoverNode, setHoverNode] = useState(null)
+  const [layout, setLayout] = useState("layered")
+  const [hiddenTypes, setHiddenTypes] = useState(() => new Set())
+  const [hiddenRels, setHiddenRels] = useState(() => new Set())
+  const [hideIsolated, setHideIsolated] = useState(true)
+  const [selectedId, setSelectedId] = useState(null)
+  const [hoverId, setHoverId] = useState(null)
+  const [query, setQuery] = useState("")
 
-  const nodeColors = {
-    person: TYPE_STYLE.person.node,
-    company: TYPE_STYLE.company.node,
-    agreement: TYPE_STYLE.agreement.node,
-    asset: TYPE_STYLE.asset.node,
-    other: TYPE_STYLE.other.node,
-    default: TYPE_STYLE.other.node
-  }
+  const toggle = (setter) => (k) =>
+    setter((s) => {
+      const n = new Set(s)
+      if (n.has(k)) n.delete(k)
+      else n.add(k)
+      return n
+    })
 
-  const edgeColors = {
-    controls: "#f97316",
-    participates_in: "#6366f1",
-    represents: "#0ea5e9",
-    transfers_to: "#22c55e",
-    governs: "#a855f7",
-    related_to: "#94a3b8",
-    default: "#cbd5e1"
-  }
+  const relCounts = useMemo(() => {
+    const c = {}
+    for (const r of run.relationships) c[r.relationship_type] = (c[r.relationship_type] || 0) + 1
+    return c
+  }, [run.relationships])
 
-  /* ---------------- LOAD ---------------- */
+  /** Filtered graph; fresh objects each time because the force engine mutates nodes and links. */
+  const { data, columns } = useMemo(() => {
+    const links0 = run.relationships.filter((r) => !hiddenRels.has(r.relationship_type) && run.byId.has(r.source_entity_id) && run.byId.has(r.target_entity_id))
+    const touched = new Set(links0.flatMap((r) => [r.source_entity_id, r.target_entity_id]))
+    const ents = run.entities.filter((e) => !hiddenTypes.has(typeKey(e.entity_type)) && (!hideIsolated || touched.has(e.entity_id)))
+    const keep = new Set(ents.map((e) => e.entity_id))
 
-  useEffect(() => {
-    async function loadGraph() {
-      try {
-        const resp = await fetch(`http://localhost:8000/api/runs/${runId}/graph`)
-        const data = await resp.json()
-
-        setGraph({
-          nodes: data.nodes || [],
-          links: (data.edges || []).map(e => ({
-            source: e.source,
-            target: e.target,
-            type: e.relationship || e.relationship_type || "default"
-          }))
+    const nodes = ents.map((e) => ({ id: e.entity_id, name: e.canonical_name, type: typeKey(e.entity_type), deg: run.degree.get(e.entity_id) || 0 }))
+    const cols = []
+    if (layout === "layered") {
+      let cursor = 0
+      for (const t of TYPE_ORDER) {
+        const list = nodes.filter((n) => n.type === t).sort((a, b) => b.deg - a.deg || a.name.localeCompare(b.name))
+        if (!list.length) continue
+        const subs = Math.ceil(list.length / ROWS)
+        list.forEach((n, i) => {
+          n.x = n.fx = cursor + Math.floor(i / ROWS) * (NODE_W + 30)
+          n.y = n.fy = (i % ROWS) * (NODE_H + 20)
         })
-      } catch (err) {
-        console.error(err)
-      } finally {
-        setLoading(false)
+        cols.push({ type: t, x: cursor + ((subs - 1) * (NODE_W + 30)) / 2, count: list.length })
+        cursor += subs * (NODE_W + 30) + COL_GAP
       }
     }
 
-    loadGraph()
-  }, [runId])
-
-  /* ---------------- FORCE ENGINE (SAFE VERSION) ---------------- */
-
-  useEffect(() => {
-    if (!fgRef.current || loading) return
-
-    const fg = fgRef.current
-
-    // stronger structure
-    fg.d3Force("charge", d3.forceManyBody().strength(-220))
-
-    fg.d3Force("link")
-      .distance(80)
-      .strength(0.7)
-
-    // ✅ REAL collision (no require, no crash)
-    fg.d3Force(
-      "collision",
-      d3.forceCollide().radius(node => {
-        const base =
-          node.entity_type === "company" ? 26 :
-          node.entity_type === "person" ? 22 :
-          node.entity_type === "agreement" ? 24 : 18
-
-        return base + 6
+    const seen = new Map()
+    const links = links0
+      .filter((r) => keep.has(r.source_entity_id) && keep.has(r.target_entity_id))
+      .map((r) => {
+        const pair = [r.source_entity_id, r.target_entity_id].sort().join("|")
+        const k = seen.get(pair) || 0
+        seen.set(pair, k + 1)
+        return { source: r.source_entity_id, target: r.target_entity_id, type: r.relationship_type, nth: k }
       })
-    )
+    return { data: { nodes, links }, columns: cols }
+  }, [run.entities, run.relationships, run.byId, run.degree, hiddenTypes, hiddenRels, hideIsolated, layout])
 
-    setTimeout(() => {
-      fg.zoomToFit(600, 120)
-    }, 500)
-  }, [loading])
-
-  /* ---------------- HELPERS ---------------- */
-
-  const getLabel = (node, globalScale) => {
-    const full = node.label || node.id
-
-    if (globalScale < 0.7) {
-      return full
-        .split(" ")
-        .map(w => w[0])
-        .join("")
-        .slice(0, 3)
-        .toUpperCase()
+  const focusId = hoverId || selectedId
+  const focus = useMemo(() => {
+    if (!focusId) return null
+    const s = new Set([focusId])
+    for (const l of data.links) {
+      const a = l.source.id ?? l.source
+      const b = l.target.id ?? l.target
+      if (a === focusId) s.add(b)
+      if (b === focusId) s.add(a)
     }
+    return s
+  }, [focusId, data])
 
-    return full
+  const fit = useCallback(() => fgRef.current?.zoomToFit(400, 100), [])
+
+  // configure forces and re-fit whenever the layout changes
+  useEffect(() => {
+    const fg = fgRef.current
+    if (!fg) return
+    fg.d3Force("charge")?.strength(layout === "force" ? -500 : 0)
+    fg.d3Force("link")?.distance(layout === "force" ? 190 : 120).strength(layout === "force" ? 0.4 : 0)
+    fg.d3ReheatSimulation?.()
+    const t = setTimeout(fit, 350)
+    return () => clearTimeout(t)
+  }, [data, layout, fit, size.w, size.h])
+
+  const matches = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return q ? run.entities.filter((e) => e.canonical_name?.toLowerCase().includes(q)).slice(0, 6) : []
+  }, [query, run.entities])
+
+  const focusNode = (id) => {
+    setSelectedId(id)
+    setQuery("")
+    const n = data.nodes.find((x) => x.id === id)
+    if (n && fgRef.current) {
+      fgRef.current.centerAt(n.x, n.y, 500)
+      fgRef.current.zoom(1.6, 500)
+    }
   }
 
-  const getRadius = (node) => {
-    return (
-      node.entity_type === "company" ? 18 :
-      node.entity_type === "person" ? 16 :
-      node.entity_type === "agreement" ? 18 : 14
-    )
+  const exportPng = () => {
+    const canvas = wrapRef.current?.querySelector("canvas")
+    if (!canvas) return
+    const out = Object.assign(document.createElement("canvas"), { width: canvas.width, height: canvas.height })
+    const ctx = out.getContext("2d")
+    ctx.fillStyle = pal.bg
+    ctx.fillRect(0, 0, out.width, out.height)
+    ctx.drawImage(canvas, 0, 0)
+    Object.assign(document.createElement("a"), { href: out.toDataURL("image/png"), download: `graph_${runId}.png` }).click()
   }
 
-  const isDenseMode = false // keep stable first (IMPORTANT for debugging)
+  /* ----------------------------- canvas painters ----------------------------- */
 
-  const nav = (
-    <div className="bg-background px-8 pt-6">
-      <RunNav runId={runId} />
-    </div>
-  )
-
-  if (loading) {
-    return (
-      <div>
-        {nav}
-        <Box sx={{ height: "60vh", display: "flex", alignItems: "center", justifyContent: "center" }}>
-          <Typography>Loading graph...</Typography>
-        </Box>
-      </div>
-    )
+  const paintNode = (node, ctx, scale) => {
+    const dim = focus && !focus.has(node.id)
+    const sel = node.id === selectedId || node.id === hoverId
+    const style = typeStyle(node.type)
+    const x = node.x - NODE_W / 2
+    const y = node.y - NODE_H / 2
+    ctx.globalAlpha = dim ? 0.16 : 1
+    ctx.beginPath()
+    ctx.roundRect(x, y, NODE_W, NODE_H, 7)
+    ctx.fillStyle = pal.card
+    ctx.fill()
+    ctx.lineWidth = sel ? 2.2 : 1
+    ctx.strokeStyle = sel ? pal.fg : pal.border
+    ctx.stroke()
+    ctx.fillStyle = style.node
+    ctx.beginPath()
+    ctx.roundRect(x, y, 6, NODE_H, [7, 0, 0, 7])
+    ctx.fill()
+    if (scale > 0.35) {
+      ctx.font = "500 11.5px 'Geist Variable', system-ui, sans-serif"
+      ctx.textBaseline = "middle"
+      ctx.textAlign = "left"
+      ctx.fillStyle = pal.fg
+      const room = NODE_W - 20 - (node.deg ? 24 : 0)
+      let label = node.name
+      if (ctx.measureText(label).width > room) {
+        while (label.length > 1 && ctx.measureText(label + "…").width > room) label = label.slice(0, -1)
+        label += "…"
+      }
+      ctx.fillText(label, x + 14, node.y + 0.5)
+      if (node.deg) {
+        ctx.font = "600 10px 'Geist Variable', system-ui, sans-serif"
+        ctx.textAlign = "center"
+        const bx = x + NODE_W - 14
+        ctx.beginPath()
+        ctx.arc(bx, node.y, 8.5, 0, 2 * Math.PI)
+        ctx.fillStyle = style.node
+        ctx.fill()
+        ctx.fillStyle = "#fff"
+        ctx.fillText(String(node.deg), bx, node.y + 0.5)
+      }
+    }
+    ctx.globalAlpha = 1
   }
+
+  const paintLink = (link, ctx, scale) => {
+    const s = link.source
+    const t = link.target
+    if (s.x == null || t.x == null) return
+    const color = relStyle(link.type).hex
+    const lit = focus ? s.id === focusId || t.id === focusId : false
+    const dim = focus && !lit
+    const dx = t.x - s.x
+    const dy = t.y - s.y
+    const len = Math.hypot(dx, dy) || 1
+    const curv = 0.16 + link.nth * 0.14
+    const mx = (s.x + t.x) / 2
+    const my = (s.y + t.y) / 2
+    const cx = mx + (-dy / len) * len * curv
+    const cy = my + (dx / len) * len * curv
+    const a = rectEdge(s.x, s.y, cx, cy)
+    const b = rectEdge(t.x, t.y, cx, cy)
+
+    ctx.globalAlpha = dim ? 0.08 : lit ? 1 : 0.55
+    ctx.strokeStyle = color
+    ctx.lineWidth = lit ? 2.2 : 1.4
+    ctx.beginPath()
+    ctx.moveTo(a.x, a.y)
+    ctx.quadraticCurveTo(cx, cy, b.x, b.y)
+    ctx.stroke()
+
+    const ang = Math.atan2(b.y - cy, b.x - cx)
+    ctx.fillStyle = color
+    ctx.beginPath()
+    ctx.moveTo(b.x, b.y)
+    ctx.lineTo(b.x - 9 * Math.cos(ang - 0.4), b.y - 9 * Math.sin(ang - 0.4))
+    ctx.lineTo(b.x - 9 * Math.cos(ang + 0.4), b.y - 9 * Math.sin(ang + 0.4))
+    ctx.closePath()
+    ctx.fill()
+
+    if (!dim && (lit || scale > 0.9)) {
+      const lx = 0.25 * a.x + 0.5 * cx + 0.25 * b.x
+      const ly = 0.25 * a.y + 0.5 * cy + 0.25 * b.y
+      const label = relStyle(link.type).label
+      ctx.font = "500 9.5px 'Geist Variable', system-ui, sans-serif"
+      const w = ctx.measureText(label).width + 8
+      ctx.globalAlpha = 1
+      ctx.fillStyle = pal.card
+      ctx.beginPath()
+      ctx.roundRect(lx - w / 2, ly - 7, w, 14, 5)
+      ctx.fill()
+      ctx.strokeStyle = color
+      ctx.lineWidth = 0.8
+      ctx.stroke()
+      ctx.fillStyle = color
+      ctx.textAlign = "center"
+      ctx.textBaseline = "middle"
+      ctx.fillText(label, lx, ly + 0.5)
+    }
+    ctx.globalAlpha = 1
+  }
+
+  const paintColumns = (ctx) => {
+    if (layout !== "layered") return
+    ctx.font = "600 11px 'Geist Variable', system-ui, sans-serif"
+    ctx.textAlign = "center"
+    ctx.textBaseline = "alphabetic"
+    ctx.fillStyle = pal.muted
+    for (const c of columns) ctx.fillText(`${typeStyle(c.type).label.toUpperCase()}  ·  ${c.count}`, c.x, -NODE_H - 6)
+  }
+
+  const selected = selectedId ? run.byId.get(selectedId) : null
+  const nodeCount = data.nodes.length
 
   return (
-    <div>
-    {nav}
-    <div
-      style={{
-        height: "calc(100vh - 110px)",
-        width: "100%",
-        background: "#f8fafc",
-        overflow: "hidden",
-        position: "relative"
-      }}
-    >
-      <div className="absolute left-4 top-3 z-10 rounded-md border bg-white/90 px-3 py-2 text-xs text-muted-foreground">
-        {graph.nodes.length} entities, {graph.links.length} relationships
-        {graph.links.length === 0 && " (none were extracted for this run)"}
-        <div className="mt-1 flex gap-3">
-          {["company", "person", "agreement", "asset", "other"].map((t) => (
-            <span key={t} className="inline-flex items-center gap-1">
-              <span style={{ background: nodeColors[t], width: 8, height: 8, borderRadius: 8, display: "inline-block" }} />
-              {t}
-            </span>
-          ))}
+    <RunGate runId={runId} run={run} fullBleed>
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="shrink-0 px-4 pt-3 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-x-4">
+            <div className="min-w-0 truncate text-sm font-semibold">{run.summary?.source_name || runId}</div>
+            <RunNav runId={runId} counts={{ entities: run.entities.length, relationships: run.relationships.length }} className="border-b-0" />
+          </div>
+          <div className="border-b" />
+        </div>
+
+        <div className="flex min-h-0 flex-1 flex-col gap-3 p-3 sm:px-6 lg:flex-row">
+          <div ref={wrapRef} className="relative min-h-[360px] min-w-0 flex-1 overflow-hidden rounded-xl border bg-card shadow-xs">
+            {nodeCount === 0 ? (
+              <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
+                {run.relationships.length === 0 ? "No relationships were extracted for this run, so there is nothing to connect." : "No nodes match the current filters."}
+              </div>
+            ) : (
+              <ForceGraph2D
+                ref={fgRef}
+                graphData={data}
+                width={size.w}
+                height={size.h}
+                backgroundColor="rgba(0,0,0,0)"
+                d3VelocityDecay={0.4}
+                nodeRelSize={1}
+                nodeLabel={() => ""}
+                nodeCanvasObject={paintNode}
+                nodePointerAreaPaint={(n, color, ctx) => {
+                  ctx.fillStyle = color
+                  ctx.fillRect(n.x - NODE_W / 2, n.y - NODE_H / 2, NODE_W, NODE_H)
+                }}
+                linkCanvasObjectMode={() => "replace"}
+                linkCanvasObject={paintLink}
+                onRenderFramePre={paintColumns}
+                onNodeHover={(n) => setHoverId(n?.id ?? null)}
+                onNodeClick={(n) => setSelectedId(n.id)}
+                onBackgroundClick={() => setSelectedId(null)}
+                cooldownTime={layout === "layered" ? 600 : 4000}
+                enableNodeDrag={layout === "force"}
+              />
+            )}
+
+            <div className="absolute left-3 top-3 flex flex-wrap items-center gap-2">
+              <div className="inline-flex rounded-lg border bg-card/95 p-0.5 shadow-xs backdrop-blur" role="tablist" aria-label="Layout">
+                {[["layered", "Layered"], ["force", "Force"]].map(([k, label]) => (
+                  <button key={k} role="tab" aria-selected={layout === k} onClick={() => setLayout(k)} className={cn("rounded-md px-2.5 py-1 text-xs font-medium", layout === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <Button size="sm" variant="outline" onClick={fit} className="bg-card/95"><Maximize2 /> Fit</Button>
+              <Button size="sm" variant="outline" onClick={exportPng} className="bg-card/95"><Download /> PNG</Button>
+            </div>
+            <div className="pointer-events-none absolute bottom-2 left-3 rounded-md bg-card/90 px-2 py-1 text-[11px] text-muted-foreground backdrop-blur">
+              {nodeCount} nodes · {data.links.length} edges
+            </div>
+          </div>
+
+          <aside className="scroll-thin flex w-full shrink-0 flex-col gap-3 overflow-y-auto lg:w-80" aria-label="Graph controls">
+            <div className="relative rounded-xl border bg-card p-3 shadow-xs">
+              <div className="relative">
+                <Search className="absolute left-2 top-2 size-3.5 text-muted-foreground" />
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Find an entity…"
+                  aria-label="Find an entity"
+                  className="h-7 w-full rounded-md border bg-background pl-7 pr-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                />
+              </div>
+              {matches.length > 0 && (
+                <ul className="mt-1.5 space-y-0.5">
+                  {matches.map((e) => (
+                    <li key={e.entity_id}>
+                      <button
+                        onClick={() => data.nodes.some((n) => n.id === e.entity_id) ? focusNode(e.entity_id) : setSelectedId(e.entity_id)}
+                        className="flex w-full items-center gap-1.5 rounded px-1.5 py-1 text-left text-xs hover:bg-accent"
+                      >
+                        <span className="size-1.5 shrink-0 rounded-full" style={{ background: typeStyle(e.entity_type).node }} />
+                        <span className="truncate">{e.canonical_name}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <div className="space-y-3 rounded-xl border bg-card p-3 text-xs shadow-xs">
+              <div>
+                <div className="mb-1.5 font-medium text-muted-foreground">Entity types</div>
+                <div className="flex flex-wrap gap-1">
+                  {TYPE_ORDER.map((t) => (
+                    <button key={t} onClick={() => toggle(setHiddenTypes)(t)} aria-pressed={!hiddenTypes.has(t)} className={cn("inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 font-medium", hiddenTypes.has(t) ? "text-muted-foreground line-through opacity-60" : typeStyle(t).badge)}>
+                      {typeStyle(t).label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="mb-1.5 font-medium text-muted-foreground">Relationships</div>
+                <div className="flex flex-wrap gap-1">
+                  {REL_ORDER.concat(Object.keys(relCounts).filter((k) => !REL_ORDER.includes(k))).filter((k) => relCounts[k]).map((k) => (
+                    <button key={k} onClick={() => toggle(setHiddenRels)(k)} aria-pressed={!hiddenRels.has(k)} className={cn("inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 font-medium", hiddenRels.has(k) ? "text-muted-foreground line-through opacity-60" : relStyle(k).badge)}>
+                      {relStyle(k).label} <span className="tnum opacity-70">{relCounts[k]}</span>
+                    </button>
+                  ))}
+                  {Object.keys(relCounts).length === 0 && <span className="text-muted-foreground">None extracted</span>}
+                </div>
+              </div>
+              <label className="flex cursor-pointer items-center gap-2 text-muted-foreground">
+                <input type="checkbox" checked={hideIsolated} onChange={(e) => setHideIsolated(e.target.checked)} className="accent-[var(--primary)]" />
+                Hide entities with no relationships
+              </label>
+            </div>
+
+            {selected ? (
+              <EntityInspector
+                runId={runId}
+                entity={selected}
+                byId={run.byId}
+                relationships={run.relationships}
+                onClose={() => setSelectedId(null)}
+                onSelect={(id) => (data.nodes.some((n) => n.id === id) ? focusNode(id) : setSelectedId(id))}
+              />
+            ) : (
+              <p className="px-1 text-xs text-muted-foreground">Hover a node to trace its neighbourhood. Click it for citations and evidence.</p>
+            )}
+          </aside>
         </div>
       </div>
-
-      <ForceGraph2D
-        ref={fgRef}
-        graphData={graph}
-        width={window.innerWidth - 40}
-        height={window.innerHeight - 110}
-
-        /* layout stability */
-        d3VelocityDecay={0.35}
-        d3AlphaDecay={0.02}
-
-        /* links */
-        linkWidth={1.5}
-        linkColor={l => edgeColors[l.type] || edgeColors.default}
-        linkDirectionalArrowLength={6}
-        linkDirectionalArrowRelPos={1}
-        linkCurvature={0.25}
-
-        /* interaction */
-        onNodeHover={setHoverNode}
-
-        onNodeClick={(node) => {
-          navigate(`/runs/${runId}/document?entity=${encodeURIComponent(node.id)}`)
-        }}
-
-        /* node size */
-        nodeVal={getRadius}
-
-        /* IMPORTANT: correct rendering */
-        nodeCanvasObject={(node, ctx, globalScale) => {
-          const label = getLabel(node, globalScale)
-          const type = node.entity_type || "default"
-          const radius = getRadius(node)
-
-          const isHovered = hoverNode?.id === node.id
-
-          ctx.globalAlpha = isHovered ? 1 : 0.9
-
-          /* node */
-          ctx.beginPath()
-          ctx.fillStyle = nodeColors[type] || nodeColors.default
-          ctx.arc(node.x, node.y, radius, 0, 2 * Math.PI)
-          ctx.fill()
-
-          ctx.strokeStyle = "rgba(0,0,0,0.1)"
-          ctx.stroke()
-
-          /* label */
-          const fontSize = Math.max(10 / globalScale, 7)
-          ctx.font = `${fontSize}px Sans-Serif`
-          ctx.fillStyle = "#1f2937"
-          ctx.textAlign = "center"
-          ctx.textBaseline = "middle"
-
-          ctx.fillText(label, node.x, node.y + radius + 10)
-
-          ctx.globalAlpha = 1
-        }}
-      />
-    </div>
-    </div>
+    </RunGate>
   )
 }

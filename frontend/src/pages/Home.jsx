@@ -76,7 +76,7 @@ export default function Home() {
         actions={<Button asChild><Link to="/uploads/new"><Plus /> New analysis</Link></Button>}
       />
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatTile label="Runs" value={t.runs} hint={`${t.completed} completed${t.failed ? `, ${t.failed} failed` : ""}`} />
         <StatTile label="Documents" value={documents} hint="distinct sources" />
         <StatTile label="Entities" value={t.entities.toLocaleString()} spark={oldestFirst.map((r) => r.n_entities)} hint="across all runs" />
@@ -126,7 +126,7 @@ export default function Home() {
       </section>
 
       <div className="grid gap-6 lg:grid-cols-5">
-        <section className="lg:col-span-3">
+        <section className="min-w-0 lg:col-span-3">
           <div className="mb-2 flex items-center justify-between">
             <h2 className="text-base font-semibold tracking-tight">Recent runs</h2>
             <Link to="/runs" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
@@ -153,7 +153,7 @@ export default function Home() {
           </div>
         </section>
 
-        <section className="lg:col-span-2">
+        <section className="min-w-0 lg:col-span-2">
           <h2 className="mb-2 text-base font-semibold tracking-tight">Latest evaluation per dataset</h2>
           <div className="space-y-2">
             {latestByDataset.length === 0 && <p className="text-sm text-muted-foreground">No evaluations yet.</p>}
