@@ -174,3 +174,13 @@ def test_overview_totals_and_history(client, legacy_run, workspace):
     assert body["history"][0]["entity_f1_lenient"] == 0.5
     assert body["history"][0]["relation_f1_strict"] is None
     assert body["history"][0]["dataset"] == "ler"
+
+
+def test_run_summary_endpoint(client, legacy_run):
+    body = client.get(f"/api/runs/{legacy_run}/summary").json()
+    assert body["run_id"] == legacy_run and body["status"] == "completed"
+    assert body["source_name"] == "abcd1234_doc.txt" and body["n_entities"] == 2
+
+
+def test_run_summary_unknown_run_is_404(client):
+    assert client.get("/api/runs/missing/summary").status_code == 404

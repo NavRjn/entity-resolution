@@ -254,6 +254,26 @@ def get_run(run_id: str):
     return {"run_id": run_id, "status": "completed", **data}
 
 
+@app.get("/api/runs/{run_id}/summary")
+def get_run_summary(run_id: str):
+    """Header metadata for one run (source, status, counts, cost, latency, backend, git sha) without the full payload."""
+    run_dir = OUTPUT_DIR / run_id
+    if not run_dir.is_dir():
+        raise HTTPException(status_code=404, detail="Run not found")
+    manifest = _read_json(run_dir / "manifest.json")
+    source_file = manifest.get("source_file")
+    status, error = _run_status(run_dir)
+    return {
+        "run_id": run_id,
+        "source_file": source_file,
+        "source_name": Path(str(source_file).replace("\\", "/")).name if source_file else None,
+        "created_at": manifest.get("created_at"),
+        "status": status,
+        "error": error,
+        **_run_summary(run_dir),
+    }
+
+
 @app.get("/api/runs/{run_id}/export.xlsx")
 def export_run_xlsx(run_id: str):
     run_dir = OUTPUT_DIR / run_id
