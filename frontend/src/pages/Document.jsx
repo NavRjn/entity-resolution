@@ -1,17 +1,20 @@
 import { useParams, useSearchParams } from "react-router-dom"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import ReactMarkdown from "react-markdown"
 import rehypeRaw from "rehype-raw"
 import rehypeSanitize from "rehype-sanitize"
-import { ChevronLeft, ChevronRight } from "lucide-react"
+import { ChevronLeft, ChevronRight, Search } from "lucide-react"
+import { Group, Panel, Separator } from "react-resizable-panels"
 
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import EntityInspector from "@/components/EntityInspector"
+import RunGate from "@/components/RunGate"
 import RunNav from "@/components/RunNav"
-import { anchoredCitations, citationLabel, typeStyle } from "@/lib/entities"
-
-const API = "http://localhost:8000"
+import { ErrorNote } from "@/components/kit"
+import { Button } from "@/components/ui/button"
+import { useApi } from "@/lib/api"
+import { TYPE_ORDER, anchoredCitations, typeKey, typeStyle } from "@/lib/entities"
+import { useRun } from "@/lib/useRun"
+import { cn } from "@/lib/utils"
 
 /* ----------------------------- legacy (name-matching) rendering -----------------------------
    Used only for runs without anchored citations (old legacy runs), where offsets do not exist. */
@@ -41,7 +44,7 @@ function highlightByName(text, entities, onEntityClick) {
       <mark
         key={`${name}-${i++}`}
         data-entity={name.toLowerCase()}
-        className="cursor-pointer rounded bg-yellow-200 px-1 hover:bg-yellow-300"
+        className="cursor-pointer rounded bg-yellow-200 px-1 hover:bg-yellow-300 dark:bg-yellow-500/30"
         onClick={() => onEntityClick(name)}
       >
         {m[0]}
@@ -74,7 +77,7 @@ function LegacyDocument({ text, entities, targetName }) {
     ) : (
       <div className="whitespace-pre-wrap">{highlightByName(text, entities, scrollTo)}</div>
     )
-  return <div className="prose prose-slate max-w-none text-left text-sm leading-6">{body}</div>
+  return <div className="prose prose-slate max-w-none text-left leading-7">{body}</div>
 }
 
 /* ----------------------------- citation-based rendering ----------------------------- */
@@ -112,7 +115,7 @@ function CitedText({ text, spans, selected, onSelect }) {
     if (s.start > pos) nodes.push(text.slice(pos, s.start))
     if (s.range) {
       nodes.push(
-        <mark key={`r${i}`} id="span-target" className="rounded bg-yellow-200 px-0.5 ring-2 ring-yellow-500">
+        <mark key={`r${i}`} id="span-target" className="rounded bg-yellow-200 px-0.5 ring-2 ring-yellow-500 dark:bg-yellow-500/30">
           {text.slice(s.start, s.end)}
         </mark>
       )
@@ -125,9 +128,12 @@ function CitedText({ text, spans, selected, onSelect }) {
           data-entity-id={s.entity.entity_id}
           title={`${s.entity.canonical_name} (${s.entity.entity_type})`}
           onClick={() => onSelect(s.entity.entity_id, s.cite)}
-          className={`cursor-pointer rounded px-0.5 transition ${typeStyle(s.entity.entity_type).mark} ${
-            isSel ? "ring-2 ring-foreground" : ""
-          } ${isSel && selected.cite === s.cite ? "ring-offset-1" : ""}`}
+          className={cn(
+            "cursor-pointer rounded-sm px-0.5 text-inherit transition",
+            typeStyle(s.entity.entity_type).mark,
+            isSel && "ring-2 ring-foreground/70",
+            isSel && selected.cite === s.cite && "ring-offset-1 ring-offset-paper"
+          )}
         >
           {text.slice(s.start, s.end)}
         </mark>
@@ -136,21 +142,18 @@ function CitedText({ text, spans, selected, onSelect }) {
     pos = s.end
   })
   nodes.push(text.slice(pos))
-  return <div className="whitespace-pre-wrap break-words text-left text-sm leading-6">{nodes}</div>
+  return <div className="whitespace-pre-wrap break-words text-left">{nodes}</div>
 }
 
-function snippet(text, c) {
-  const a = Math.max(0, c.start_char - 45)
-  const b = Math.min(text.length, c.end_char + 45)
-  return (
-    <>
-      {a > 0 && "…"}
-      {text.slice(a, c.start_char)}
-      <strong>{text.slice(c.start_char, c.end_char)}</strong>
-      {text.slice(c.end_char, b)}
-      {b < text.length && "…"}
-    </>
-  )
+function useMediaQuery(query) {
+  const [match, setMatch] = useState(() => window.matchMedia(query).matches)
+  useEffect(() => {
+    const mq = window.matchMedia(query)
+    const on = () => setMatch(mq.matches)
+    mq.addEventListener("change", on)
+    return () => mq.removeEventListener("change", on)
+  }, [query])
+  return match
 }
 
 /* ----------------------------- page ----------------------------- */
@@ -161,85 +164,54 @@ export default function Document() {
   const entityParam = params.get("entity")
   const citeParam = Number(params.get("cite") ?? 0)
   const spanParam = params.get("span")
+  const wide = useMediaQuery("(min-width: 1024px)")
 
-  const [text, setText] = useState("")
-  const [entities, setEntities] = useState([])
-  const [state, setState] = useState({ loading: true, error: null })
+  const run = useRun(runId)
+  const doc = useApi(`/api/runs/${runId}/document`)
+  const text = doc.data?.document || ""
+  const entities = run.entities
+
   const [filter, setFilter] = useState("")
-  const bodyRef = useRef(null)
-
-  useEffect(() => {
-    let cancelled = false
-    async function load() {
-      try {
-        const [runResp, docResp] = await Promise.all([
-          fetch(`${API}/api/runs/${runId}`),
-          fetch(`${API}/api/runs/${runId}/document`),
-        ])
-        const run = await runResp.json()
-        if (!docResp.ok) {
-          const detail = await docResp.json().catch(() => ({}))
-          throw new Error(detail.detail || `Document unavailable (${docResp.status})`)
-        }
-        const doc = await docResp.json()
-        if (cancelled) return
-        setEntities(run.entities || [])
-        setText(doc.document || "")
-        setState({ loading: false, error: null })
-      } catch (e) {
-        if (!cancelled) setState({ loading: false, error: e.message })
-      }
-    }
-    load()
-    return () => {
-      cancelled = true
-    }
-  }, [runId])
+  const [hidden, setHidden] = useState(() => new Set())
 
   const range = useMemo(() => {
     const m = /^(\d+)-(\d+)$/.exec(spanParam || "")
     return m ? [Number(m[1]), Number(m[2])] : null
   }, [spanParam])
 
-  const spans = useMemo(() => buildSpans(text, entities, range), [text, entities, range])
-  const hasCitations = spans.some((s) => !s.range)
+  const allSpans = useMemo(() => buildSpans(text, entities, range), [text, entities, range])
+  const spans = useMemo(() => allSpans.filter((s) => s.range || !hidden.has(typeKey(s.entity.entity_type))), [allSpans, hidden])
+  const hasCitations = allSpans.some((s) => !s.range)
 
   // ?entity= may be an entity_id (new links) or a name (old links / legacy runs)
   const selectedEntity = useMemo(() => {
     if (!entityParam) return null
     const q = entityParam.toLowerCase()
-    return (
-      entities.find((e) => e.entity_id === entityParam) ||
-      entities.find((e) => e.canonical_name?.toLowerCase() === q) ||
-      null
-    )
+    return entities.find((e) => e.entity_id === entityParam) || entities.find((e) => e.canonical_name?.toLowerCase() === q) || null
   }, [entities, entityParam])
   const selectedCites = useMemo(
     () =>
       selectedEntity
-        ? anchoredCitations(selectedEntity).filter((c) =>
-            spans.some((s) => s.entity?.entity_id === selectedEntity.entity_id && s.cite === c.index)
-          )
+        ? anchoredCitations(selectedEntity).filter((c) => allSpans.some((s) => s.entity?.entity_id === selectedEntity.entity_id && s.cite === c.index))
         : [],
-    [selectedEntity, spans]
+    [selectedEntity, allSpans]
   )
   const selected = selectedEntity ? { entityId: selectedEntity.entity_id, cite: citeParam } : null
 
-  const select = useCallback(
-    (entityId, cite = 0) => setParams({ entity: entityId, cite: String(cite) }, { replace: true }),
-    [setParams]
-  )
+  const select = useCallback((entityId, cite = 0) => setParams({ entity: entityId, cite: String(cite) }, { replace: true }), [setParams])
+  const selectEntity = (id) => {
+    const e = run.byId.get(id)
+    if (e) select(id, anchoredCitations(e)[0]?.index ?? 0)
+  }
 
   // scroll to the requested citation / range once the highlights exist
   useEffect(() => {
-    if (state.loading || !hasCitations) return
+    if (doc.loading || run.loading || !hasCitations) return
     const target = range
       ? document.getElementById("span-target")
-      : selectedEntity &&
-        (document.getElementById(`cite-${selectedEntity.entity_id}-${citeParam}`) ||
-          document.querySelector(`[data-entity-id="${selectedEntity.entity_id}"]`))
+      : selectedEntity && (document.getElementById(`cite-${selectedEntity.entity_id}-${citeParam}`) || document.querySelector(`[data-entity-id="${selectedEntity.entity_id}"]`))
     if (target) setTimeout(() => target.scrollIntoView({ behavior: "smooth", block: "center" }), 150)
-  }, [state.loading, hasCitations, selectedEntity, citeParam, range])
+  }, [doc.loading, run.loading, hasCitations, selectedEntity, citeParam, range])
 
   const step = (delta) => {
     if (!selectedCites.length) return
@@ -247,132 +219,161 @@ export default function Document() {
     select(selectedEntity.entity_id, selectedCites[(at + delta + selectedCites.length) % selectedCites.length].index)
   }
 
-  const visible = entities.filter((e) => e.canonical_name?.toLowerCase().includes(filter.toLowerCase()))
+  const toggleType = (t) =>
+    setHidden((h) => {
+      const n = new Set(h)
+      if (n.has(t)) n.delete(t)
+      else n.add(t)
+      return n
+    })
 
-  if (state.loading) {
-    return <div className="flex min-h-[50vh] items-center justify-center text-sm text-muted-foreground">Loading document...</div>
-  }
+  const counts = useMemo(() => {
+    const c = {}
+    for (const e of entities) c[typeKey(e.entity_type)] = (c[typeKey(e.entity_type)] || 0) + 1
+    return c
+  }, [entities])
 
-  return (
-    <div className="min-h-screen bg-background">
-      <div className="mx-auto max-w-7xl px-4 py-8 sm:px-8 sm:py-10">
-        <div className="mb-6">
-          <div className="text-xs uppercase tracking-widest text-muted-foreground">Document Review</div>
-          <h1 className="mt-2 break-all text-2xl font-semibold sm:text-3xl">Run {runId}</h1>
-          <p className="text-sm text-muted-foreground">
-            {state.error ? "" : hasCitations
-              ? `${spans.filter((s) => !s.range).length} highlighted citations, click one to select its entity`
-              : "No anchored citations for this run: highlighting entities by name"}
-          </p>
+  const visible = entities.filter((e) => !hidden.has(typeKey(e.entity_type)) && e.canonical_name?.toLowerCase().includes(filter.toLowerCase()))
+
+  /* ---- panes ---- */
+
+  const outline = (
+    <div className="flex h-full min-h-0 flex-col rounded-xl border bg-card shadow-xs">
+      <div className="space-y-2 border-b p-3">
+        <div className="relative">
+          <Search className="absolute left-2 top-2 size-3.5 text-muted-foreground" />
+          <input
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filter entities…"
+            aria-label="Filter entities"
+            className="h-7 w-full rounded-md border bg-background pl-7 pr-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          />
         </div>
-
-        <RunNav runId={runId} className="mb-6" />
-
-        {state.error ? (
-          <Card>
-            <CardContent className="pt-6 text-sm text-red-700">{state.error}</CardContent>
-          </Card>
-        ) : (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
-            <div className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-4 lg:h-fit">
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-sm">Entities ({entities.length})</CardTitle>
-                  <input
-                    value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
-                    placeholder="Filter..."
-                    className="mt-2 w-full rounded border px-2 py-1 text-sm"
-                  />
-                </CardHeader>
-                <CardContent>
-                  <ul className="max-h-72 space-y-1 overflow-y-auto pr-1">
-                    {visible.map((e) => (
-                      <li key={e.entity_id}>
-                        <button
-                          onClick={() => select(e.entity_id, anchoredCitations(e)[0]?.index ?? 0)}
-                          className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left text-sm hover:bg-muted ${
-                            selectedEntity?.entity_id === e.entity_id ? "bg-muted font-medium" : ""
-                          }`}
-                        >
-                          <span className="truncate">{e.canonical_name}</span>
-                          <Badge variant="outline" className={`shrink-0 ${typeStyle(e.entity_type).badge}`}>
-                            {e.entity_type}
-                          </Badge>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </CardContent>
-              </Card>
-
-              {selectedEntity && (
-                <Card>
-                  <CardHeader>
-                    <CardTitle className="text-sm">{selectedEntity.canonical_name}</CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-3 text-sm">
-                    {selectedEntity.aliases?.length > 0 && (
-                      <div className="text-muted-foreground">Also: {selectedEntity.aliases.join(", ")}</div>
-                    )}
-                    {selectedCites.length > 0 ? (
-                      <>
-                        <div className="flex items-center justify-between">
-                          <span className="text-muted-foreground">
-                            Citation {Math.max(1, selectedCites.findIndex((c) => c.index === citeParam) + 1)} of {selectedCites.length}
-                          </span>
-                          <span className="flex gap-1">
-                            <Button size="icon" variant="outline" onClick={() => step(-1)} aria-label="Previous citation">
-                              <ChevronLeft className="size-4" />
-                            </Button>
-                            <Button size="icon" variant="outline" onClick={() => step(1)} aria-label="Next citation">
-                              <ChevronRight className="size-4" />
-                            </Button>
-                          </span>
-                        </div>
-                        <ul className="space-y-2">
-                          {selectedCites.map((c) => (
-                            <li key={c.index}>
-                              <button
-                                onClick={() => select(selectedEntity.entity_id, c.index)}
-                                className={`w-full rounded border p-2 text-left text-xs leading-5 hover:bg-muted ${
-                                  c.index === citeParam ? "border-foreground" : ""
-                                }`}
-                              >
-                                <span className="mb-1 block text-[10px] uppercase tracking-wide text-muted-foreground">
-                                  {citationLabel(c)}
-                                </span>
-                                {snippet(text, c)}
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    ) : (
-                      <div className="text-muted-foreground">No located citation for this entity.</div>
-                    )}
-                  </CardContent>
-                </Card>
-              )}
+        <div className="flex flex-wrap gap-1" aria-label="Show highlights by type">
+          {TYPE_ORDER.filter((t) => counts[t]).map((t) => (
+            <button
+              key={t}
+              onClick={() => toggleType(t)}
+              aria-pressed={!hidden.has(t)}
+              className={cn("inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium transition", hidden.has(t) ? "text-muted-foreground line-through opacity-60" : typeStyle(t).badge)}
+            >
+              {typeStyle(t).label} {counts[t]}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="scroll-thin min-h-0 flex-1 overflow-y-auto p-1.5">
+        {TYPE_ORDER.map((t) => {
+          const list = visible.filter((e) => typeKey(e.entity_type) === t)
+          if (!list.length) return null
+          return (
+            <div key={t} className="mb-2">
+              <div className="sticky top-0 bg-card/95 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground backdrop-blur">{typeStyle(t).label}</div>
+              {list.map((e) => (
+                <button
+                  key={e.entity_id}
+                  onClick={() => select(e.entity_id, anchoredCitations(e)[0]?.index ?? 0)}
+                  className={cn("flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-[13px] hover:bg-accent", selectedEntity?.entity_id === e.entity_id && "bg-accent font-medium")}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="size-1.5 shrink-0 rounded-full" style={{ background: typeStyle(e.entity_type).node }} />
+                    <span className="truncate">{e.canonical_name}</span>
+                  </span>
+                  <span className="tnum text-[11px] text-muted-foreground">{anchoredCitations(e).length}</span>
+                </button>
+              ))}
             </div>
+          )
+        })}
+        {visible.length === 0 && <div className="p-4 text-center text-xs text-muted-foreground">No entities match</div>}
+      </div>
+    </div>
+  )
 
-            <Card className="min-w-0">
-              <CardHeader>
-                <CardTitle className="text-sm">Document</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div ref={bodyRef}>
-                  {hasCitations ? (
-                    <CitedText text={text} spans={spans} selected={selected} onSelect={select} />
-                  ) : (
-                    <LegacyDocument text={text} entities={entities} targetName={entityParam} />
-                  )}
-                </div>
-              </CardContent>
-            </Card>
+  const reader = (
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-xl border bg-paper shadow-xs">
+      <div className="flex items-center justify-between gap-3 border-b bg-card/60 px-4 py-1.5 text-xs text-muted-foreground">
+        <span>
+          {doc.error ? "" : hasCitations ? `${allSpans.filter((s) => !s.range).length} highlighted citations. Click one to select its entity.` : "No anchored citations for this run: highlighting entities by name."}
+        </span>
+        {selectedEntity && selectedCites.length > 0 && (
+          <span className="flex items-center gap-1.5">
+            <span className="tnum">Citation {Math.max(1, selectedCites.findIndex((c) => c.index === citeParam) + 1)} of {selectedCites.length}</span>
+            <Button size="icon-xs" variant="outline" onClick={() => step(-1)} aria-label="Previous citation"><ChevronLeft /></Button>
+            <Button size="icon-xs" variant="outline" onClick={() => step(1)} aria-label="Next citation"><ChevronRight /></Button>
+          </span>
+        )}
+      </div>
+      <div className="relative min-h-0 flex-1">
+        <div id="doc-scroll" className="scroll-thin h-full overflow-y-auto px-6 py-8 pr-8 sm:px-12">
+          <article className="mx-auto max-w-[72ch] font-serif text-[15.5px] leading-7">
+            {hasCitations ? <CitedText text={text} spans={spans} selected={selected} onSelect={select} /> : <LegacyDocument text={text} entities={entities} targetName={entityParam} />}
+          </article>
+        </div>
+        {hasCitations && text.length > 0 && (
+          <div className="pointer-events-none absolute inset-y-2 right-1 w-2.5 rounded-full bg-muted/60" aria-hidden>
+            {spans.filter((s) => !s.range).map((s) => (
+              <span
+                key={`${s.entity.entity_id}-${s.cite}`}
+                className="absolute inset-x-0 h-[3px] rounded-full"
+                style={{ top: `${(s.start / text.length) * 100}%`, background: typeStyle(s.entity.entity_type).node, opacity: selected?.entityId === s.entity.entity_id ? 1 : 0.55 }}
+              />
+            ))}
           </div>
         )}
       </div>
     </div>
+  )
+
+  const inspector = selectedEntity ? (
+    <div className="scroll-thin h-full overflow-y-auto">
+      <EntityInspector runId={runId} entity={selectedEntity} byId={run.byId} relationships={run.relationships} onSelect={selectEntity} onClose={() => setParams({}, { replace: true })} />
+    </div>
+  ) : (
+    <div className="flex h-full items-center justify-center rounded-xl border border-dashed p-6 text-center text-sm text-muted-foreground">
+      Select a highlight or an entity to see its citations and relationships.
+    </div>
+  )
+
+  const sep = <Separator className="mx-1 w-1 rounded-full bg-transparent transition hover:bg-ring/40 data-[separator=active]:bg-ring/60" />
+
+  return (
+    <RunGate runId={runId} run={run} fullBleed>
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="shrink-0 px-4 pt-3 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-x-4">
+            <div className="min-w-0 truncate text-sm font-semibold">{run.summary?.source_name || runId}</div>
+            <RunNav runId={runId} counts={{ entities: entities.length, relationships: run.relationships.length }} className="border-b-0" />
+          </div>
+          <div className="border-b" />
+        </div>
+
+        {doc.error ? (
+          <div className="p-6"><ErrorNote error={doc.error} /></div>
+        ) : doc.loading ? (
+          <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">Loading document…</div>
+        ) : wide ? (
+          <div className="min-h-0 flex-1 p-3 sm:px-6">
+            <Group orientation="horizontal" className="h-full">
+              <Panel id="outline" defaultSize="22%" minSize="14%">{outline}</Panel>
+              {sep}
+              <Panel id="reader" defaultSize="50%" minSize="30%">{reader}</Panel>
+              {sep}
+              <Panel id="inspector" defaultSize="28%" minSize="16%">{inspector}</Panel>
+            </Group>
+          </div>
+        ) : (
+          <div className="scroll-thin min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+            <div className="h-[55vh]">{reader}</div>
+            {selectedEntity && <div>{inspector}</div>}
+            <details className="rounded-xl border bg-card">
+              <summary className="cursor-pointer px-3 py-2 text-sm font-medium">Entities ({entities.length})</summary>
+              <div className="h-80">{outline}</div>
+            </details>
+          </div>
+        )}
+      </div>
+    </RunGate>
   )
 }
