@@ -1,180 +1,156 @@
-import { useParams, useNavigate } from "react-router-dom"
-import { useEffect, useState } from "react"
+import { useMemo, useState } from "react"
+import { Link, useParams } from "react-router-dom"
+import { LayoutGrid, Table2 } from "lucide-react"
 
-import {
-  Card,
-  CardContent,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card"
+import { Page } from "@/components/AppShell"
+import DataGrid from "@/components/DataGrid"
+import EntityInspector from "@/components/EntityInspector"
+import RunGate from "@/components/RunGate"
+import RunHeader from "@/components/RunHeader"
+import { StatTile, TypeBadge, TypeBar, TypeLegend } from "@/components/kit"
+import { TYPE_ORDER, anchoredCitations, citationLabel, countTypes, typeKey, typeStyle } from "@/lib/entities"
+import { numFilter, selectFilter } from "@/lib/gridFilters"
+import { useRun } from "@/lib/useRun"
+import { cn } from "@/lib/utils"
 
-import { Badge } from "@/components/ui/badge"
-import RunNav from "@/components/RunNav"
-import { anchoredCitations, citationLabel, citationLink, typeStyle } from "@/lib/entities"
+const typeLabels = TYPE_ORDER.map((t) => typeStyle(t).label)
 
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
+function matchOf(cites) {
+  if (!cites.length) return "not located"
+  return citationLabel(cites.find((c) => c.match === "verbatim") || cites[0])
+}
 
 export default function RunDetail() {
   const { runId } = useParams()
-  const navigate = useNavigate()
+  const run = useRun(runId)
+  const [view, setView] = useState("sheet")
+  const [selectedId, setSelectedId] = useState(null)
 
-  const [data, setData] = useState(null)
+  const rows = useMemo(
+    () =>
+      run.entities.map((e) => {
+        const cites = anchoredCitations(e)
+        return {
+          id: e.entity_id,
+          entity: e,
+          name: e.canonical_name,
+          type: typeKey(e.entity_type),
+          typeLabel: typeStyle(e.entity_type).label,
+          aliases: e.aliases || [],
+          nCites: cites.length,
+          match: matchOf(cites),
+          degree: run.degree.get(e.entity_id) || 0,
+          offset: cites[0]?.start_char ?? null,
+        }
+      }),
+    [run.entities, run.degree]
+  )
 
-  useEffect(() => {
-    fetch(`http://localhost:8000/api/runs/${runId}`)
-      .then((r) => r.json())
-      .then(setData)
-  }, [runId])
+  const columns = useMemo(
+    () => [
+      { accessorKey: "name", header: "Entity", size: 300, meta: { filter: "text" }, cell: ({ getValue }) => <span className="font-medium">{getValue()}</span> },
+      { accessorKey: "typeLabel", header: "Type", size: 120, filterFn: selectFilter, meta: { filter: "select", options: typeLabels }, cell: ({ row }) => <TypeBadge type={row.original.type} /> },
+      { accessorKey: "aliases", header: "Aliases", size: 260, filterFn: "includesString", meta: { filter: "text", text: (r) => r.aliases.join("; ") }, cell: ({ getValue }) => <span className="text-muted-foreground">{getValue().join(", ")}</span> },
+      { accessorKey: "nCites", header: "Citations", size: 95, filterFn: numFilter, meta: { filter: "num", align: "right" } },
+      { accessorKey: "match", header: "Match", size: 120, filterFn: selectFilter, meta: { filter: "select", options: ["exact quote", "name match", "co-mentioned", "not located"] }, cell: ({ getValue }) => <span className="text-muted-foreground">{getValue()}</span> },
+      { accessorKey: "degree", header: "Relations", size: 95, filterFn: numFilter, meta: { filter: "num", align: "right" } },
+      { accessorKey: "offset", header: "First offset", size: 105, filterFn: numFilter, meta: { filter: "num", align: "right" }, cell: ({ getValue }) => <span className="font-mono text-xs">{getValue() ?? "–"}</span> },
+    ],
+    []
+  )
 
-  if (!data) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <div className="text-sm text-muted-foreground">
-          Loading analysis...
-        </div>
-      </div>
-    )
-  }
-
-  if (data.status === "failed" || data.status === "pending") {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <div className="max-w-xl text-center text-sm text-muted-foreground">
-          {data.status === "failed"
-            ? `Run ${runId} failed: ${data.error || "unknown error"}`
-            : `Run ${runId} is still processing.`}
-        </div>
-      </div>
-    )
-  }
-
-  const entities = data.entities || []
-
-  const count = (t) => entities.filter((e) => (e.entity_type || "").toLowerCase() === t).length
-  const companies = count("company")
-  const people = count("person")
-  const agreements = count("agreement")
-  const others = entities.length - companies - people - agreements
+  const types = useMemo(() => countTypes(run.entities), [run.entities])
+  const located = rows.filter((r) => r.nCites > 0).length
+  const selected = selectedId ? run.byId.get(selectedId) : null
 
   return (
-    <div className="min-h-screen bg-background">
-      <div className="mx-auto max-w-7xl px-8 py-10">
-        {/* Header */}
+    <RunGate runId={runId} run={run}>
+      <Page>
+        <RunHeader runId={runId} summary={run.summary} counts={{ entities: run.entities.length, relationships: run.relationships.length }} />
 
-        <div className="mb-10">
-          <div className="text-xs font-medium uppercase tracking-widest text-muted-foreground">
-            Legal Intelligence Platform
+        <div className="grid gap-3 lg:grid-cols-[1fr_2fr]">
+          <StatTile label="Entities" value={run.entities.length} hint={`${located} located in the document · ${run.relationships.length} relationships`} />
+          <div className="rounded-xl border bg-card p-4 shadow-xs">
+            <div className="mb-2 text-xs font-medium text-muted-foreground">Composition</div>
+            <TypeBar counts={types} height={10} />
+            <TypeLegend counts={types} className="mt-2.5" />
           </div>
-
-          <h1 className="mt-3 text-4xl font-semibold tracking-tight">
-            Entity Analysis
-          </h1>
-
-          <p className="mt-2 text-muted-foreground">
-            Run ID: {runId}
-          </p>
-
-          <a
-            href={`http://localhost:8000/api/runs/${runId}/export.xlsx`}
-            className="mt-4 inline-block rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
-          >
-            Download Excel register
-          </a>
         </div>
 
-        {/* KPI Cards */}
-
-        <div className="mb-8 grid gap-4 md:grid-cols-5">
-          {[
-            ["Total entities", entities.length],
-            ["Companies", companies],
-            ["People", people],
-            ["Agreements", agreements],
-            ["Other / assets", others],
-          ].map(([label, n]) => (
-            <Card key={label}>
-              <CardContent className="pt-6">
-                <div className="text-3xl font-semibold">{n}</div>
-                <div className="mt-1 text-sm text-muted-foreground">{label}</div>
-              </CardContent>
-            </Card>
-          ))}
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold tracking-tight">Entities</h2>
+          <div className="inline-flex rounded-lg border bg-card p-0.5" role="tablist" aria-label="View">
+            {[["sheet", "Sheet", Table2], ["cards", "Cards", LayoutGrid]].map(([k, label, Icon]) => (
+              <button
+                key={k}
+                role="tab"
+                aria-selected={view === k}
+                onClick={() => setView(k)}
+                className={cn("inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium", view === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}
+              >
+                <Icon className="size-3.5" /> {label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <RunNav runId={runId} className="mb-8" />
-
-        {/* Table */}
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Detected Entities</CardTitle>
-          </CardHeader>
-
-          <CardContent>
-            <div className="rounded-lg border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-[35%]">
-                      Entity
-                    </TableHead>
-
-                    <TableHead>
-                      Type
-                    </TableHead>
-
-                    <TableHead>
-                      Aliases
-                    </TableHead>
-
-                    <TableHead className="w-[22%]">
-                      Citations
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-
-                <TableBody>
-                  {entities.map((entity, idx) => {
-                    const cites = anchoredCitations(entity)
-                    return (
-                      <TableRow
-                        key={entity.entity_id || idx}
-                        className="cursor-pointer transition-colors hover:bg-muted/50"
-                        onClick={() => navigate(citationLink(runId, entity, cites[0]?.index ?? 0))}
+        <div className={cn("grid items-start gap-4", selected && "xl:grid-cols-[minmax(0,1fr)_360px]")}>
+          {view === "sheet" ? (
+            <DataGrid
+              data={rows}
+              columns={columns}
+              getRowId={(r) => r.id}
+              activeId={selectedId}
+              filename={`entities_${runId}`}
+              onRowClick={(r) => setSelectedId(r.id)}
+              emptyText="No entities in this run"
+            />
+          ) : (
+            <div className="space-y-5">
+              {TYPE_ORDER.filter((t) => types[t]).map((t) => (
+                <section key={t}>
+                  <h3 className="mb-2 flex items-center gap-2 text-sm font-medium">
+                    <span className="size-2 rounded-full" style={{ background: typeStyle(t).node }} />
+                    {typeStyle(t).label} <span className="tnum text-muted-foreground">{types[t]}</span>
+                  </h3>
+                  <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                    {rows.filter((r) => r.type === t).map((r) => (
+                      <button
+                        key={r.id}
+                        onClick={() => setSelectedId(r.id)}
+                        className={cn("rounded-lg border bg-card p-3 text-left shadow-xs transition hover:border-primary/40", selectedId === r.id && "border-primary ring-1 ring-primary")}
                       >
-                        <TableCell className="font-medium">{entity.canonical_name}</TableCell>
-
-                        <TableCell>
-                          <Badge variant="outline" className={typeStyle(entity.entity_type).badge}>
-                            {entity.entity_type}
-                          </Badge>
-                        </TableCell>
-
-                        <TableCell className="text-muted-foreground">
-                          {(entity.aliases || []).join(", ")}
-                        </TableCell>
-
-                        <TableCell className="text-xs text-muted-foreground">
-                          {cites.length > 0
-                            ? `${cites.length} in document (${citationLabel(cites[0])})`
-                            : "not located"}
-                        </TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
+                        <div className="line-clamp-2 text-sm font-medium">{r.name}</div>
+                        <div className="mt-1 flex gap-3 text-[11px] text-muted-foreground">
+                          <span>{r.nCites} cit.</span>
+                          <span>{r.degree} rel.</span>
+                          {r.aliases.length > 0 && <span>{r.aliases.length} alias{r.aliases.length > 1 ? "es" : ""}</span>}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ))}
             </div>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+          )}
+
+          {selected && (
+            <div className="xl:sticky xl:top-4">
+              <EntityInspector
+                runId={runId}
+                entity={selected}
+                byId={run.byId}
+                relationships={run.relationships}
+                onClose={() => setSelectedId(null)}
+                onSelect={(id) => run.byId.has(id) && setSelectedId(id)}
+              />
+            </div>
+          )}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Double-check a claim at its source: <Link to={`/runs/${runId}/document`} className="underline">open the document</Link>, or press Enter on a selected row to inspect it.
+        </p>
+      </Page>
+    </RunGate>
   )
 }

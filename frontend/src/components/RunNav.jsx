@@ -1,11 +1,13 @@
 import { Link, useLocation } from "react-router-dom"
-import { ArrowLeft } from "lucide-react"
+import { FileText, GitFork, Table2, Users } from "lucide-react"
+
+import { cn } from "@/lib/utils"
 
 const TABS = [
-  { key: "entities", label: "Entities", to: (id) => `/runs/${id}` },
-  { key: "relationships", label: "Relationships", to: (id) => `/runs/${id}/relationships` },
-  { key: "document", label: "Document", to: (id) => `/runs/${id}/document` },
-  { key: "graph", label: "Graph", to: (id) => `/runs/${id}/graph` },
+  { key: "entities", label: "Entities", icon: Users, to: (id) => `/runs/${id}` },
+  { key: "relationships", label: "Relationships", icon: Table2, to: (id) => `/runs/${id}/relationships` },
+  { key: "document", label: "Document", icon: FileText, to: (id) => `/runs/${id}/document` },
+  { key: "graph", label: "Graph", icon: GitFork, to: (id) => `/runs/${id}/graph` },
 ]
 
 function activeKey(pathname) {
@@ -15,36 +17,27 @@ function activeKey(pathname) {
   return "entities"
 }
 
-/** The one navigation bar shared by the four run views, so every view links to every other. */
-export default function RunNav({ runId, className = "" }) {
-  const { pathname } = useLocation()
-  const active = activeKey(pathname)
+/** The one tab bar shared by the four run views, so every view links to every other. */
+export default function RunNav({ runId, counts = {}, className = "" }) {
+  const active = activeKey(useLocation().pathname)
 
   return (
-    <div className={`flex flex-wrap items-center gap-6 border-b ${className}`}>
-      <Link
-        to="/runs"
-        className="mb-3 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-      >
-        <ArrowLeft className="size-3" /> All runs
-      </Link>
-
-      <nav className="flex gap-8" aria-label="Run views">
-        {TABS.map((tab) => (
-          <Link
-            key={tab.key}
-            to={tab.to(runId)}
-            aria-current={active === tab.key ? "page" : undefined}
-            className={`pb-3 text-sm font-medium transition-colors ${
-              active === tab.key
-                ? "border-b-2 border-foreground text-foreground"
-                : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            {tab.label}
-          </Link>
-        ))}
-      </nav>
-    </div>
+    <nav className={cn("flex gap-1 overflow-x-auto border-b", className)} aria-label="Run views">
+      {TABS.map(({ key, label, icon: Icon, to }) => (
+        <Link
+          key={key}
+          to={to(runId)}
+          aria-current={active === key ? "page" : undefined}
+          className={cn(
+            "-mb-px inline-flex items-center gap-1.5 whitespace-nowrap border-b-2 px-3 py-2 text-sm font-medium transition-colors",
+            active === key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
+          )}
+        >
+          <Icon className="size-4" />
+          {label}
+          {counts[key] != null && <span className="tnum rounded-full bg-muted px-1.5 text-[11px] font-normal text-muted-foreground">{counts[key]}</span>}
+        </Link>
+      ))}
+    </nav>
   )
 }
