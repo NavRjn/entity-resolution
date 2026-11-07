@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils"
 
 const NODE_W = 190
 const NODE_H = 30
-const ROWS = 12
+const MAX_ROWS = 30
 const COL_GAP = 150
 
 /** Callback-ref sizing: the container only exists after the run has loaded, so an effect on a plain ref would never attach. */
@@ -54,6 +54,84 @@ function rectEdge(cx, cy, tx, ty) {
   return { x: cx + dx * t, y: cy + dy * t }
 }
 
+/** Nodes per type column, ordered to shorten edges: degree first, then a few barycentre sweeps over neighbours. */
+function orderColumns(nodes, rels, ROWS) {
+  const byType = new Map()
+  for (const t of TYPE_ORDER) byType.set(t, nodes.filter((n) => n.type === t).sort((a, b) => b.deg - a.deg || a.name.localeCompare(b.name)))
+  const nbrs = new Map(nodes.map((n) => [n.id, []]))
+  for (const r of rels) {
+    nbrs.get(r.source_entity_id)?.push(r.target_entity_id)
+    nbrs.get(r.target_entity_id)?.push(r.source_entity_id)
+  }
+  const rank = new Map()
+  const reindex = () => byType.forEach((list) => list.forEach((n, i) => rank.set(n.id, list.length > 1 ? (i % ROWS) / Math.min(ROWS - 1, list.length - 1) : 0.5)))
+  reindex()
+  for (let pass = 0; pass < 4; pass++) {
+    for (const t of pass % 2 ? [...TYPE_ORDER].reverse() : TYPE_ORDER) {
+      const list = byType.get(t)
+      const bary = new Map(list.map((n) => {
+        const ns = nbrs.get(n.id) || []
+        return [n.id, ns.length ? ns.reduce((a, id) => a + (rank.get(id) ?? 0.5), 0) / ns.length : null]
+      }))
+      list.sort((a, b) => {
+        const x = bary.get(a.id)
+        const y = bary.get(b.id)
+        if (x == null && y == null) return b.deg - a.deg
+        if (x == null) return 1
+        if (y == null) return -1
+        return x - y || b.deg - a.deg
+      })
+      list.forEach((n, i) => rank.set(n.id, list.length > 1 ? (i % ROWS) / Math.min(ROWS - 1, list.length - 1) : 0.5))
+    }
+  }
+  return byType
+}
+
+/** Spread edge ends along the facing side of each node (left/right, or top/bottom within a column) so edges do not pile up on one point. */
+/** Rows per column that make the whole layout best fill a canvas of the given width/height aspect. */
+function pickRows(nodes, aspect) {
+  const counts = TYPE_ORDER.map((t) => nodes.filter((n) => n.type === t).length).filter(Boolean)
+  if (!counts.length) return 12
+  const tallest = Math.max(...counts)
+  let best = { rows: Math.min(tallest, 12), k: -1 }
+  for (let rows = 4; rows <= Math.min(MAX_ROWS, Math.max(4, tallest)); rows++) {
+    const width = counts.reduce((a, n) => a + Math.ceil(n / rows) * (NODE_W + 30), 0) + (counts.length - 1) * COL_GAP
+    const height = Math.min(rows, tallest) * (NODE_H + 20)
+    const k = Math.min(aspect / width, 1 / height)
+    if (k >= best.k) best = { rows, k }
+  }
+  return best.rows
+}
+
+function assignPorts(nodes, links) {
+  const pos = new Map(nodes.map((n) => [n.id, n]))
+  const ends = new Map() // "id|side" -> [{link, end, otherY}]
+  const put = (id, side, entry) => {
+    const k = id + "|" + side
+    ends.set(k, [...(ends.get(k) || []), entry])
+  }
+  const sideOf = (n, o) => (o.x < n.x - 1 ? "l" : o.x > n.x + 1 ? "r" : o.y > n.y ? "b" : "t")
+  for (const l of links) {
+    const s = pos.get(l.source)
+    const t = pos.get(l.target)
+    put(s.id, sideOf(s, t), { l, end: "s", other: t })
+    put(t.id, sideOf(t, s), { l, end: "t", other: s })
+  }
+  for (const [k, list] of ends) {
+    const side = k.slice(k.lastIndexOf("|") + 1)
+    list.sort((a, b) => (side === "t" || side === "b" ? a.other.x - b.other.x : a.other.y - b.other.y))
+    list.forEach((e, i) => {
+      e.l[e.end === "s" ? "sPort" : "tPort"] = { side, f: (i + 0.5) / list.length - 0.5 }
+    })
+  }
+}
+
+function portPoint(n, port) {
+  if (port.side === "l") return { x: n.x - NODE_W / 2, y: n.y + port.f * (NODE_H - 8) }
+  if (port.side === "r") return { x: n.x + NODE_W / 2, y: n.y + port.f * (NODE_H - 8) }
+  return { x: n.x + port.f * (NODE_W - 50), y: n.y + (port.side === "b" ? NODE_H / 2 : -NODE_H / 2) }
+}
+
 export default function GraphView() {
   const { runId } = useParams()
   const run = useRun(runId)
@@ -84,6 +162,7 @@ export default function GraphView() {
   }, [run.relationships])
 
   /** Filtered graph; fresh objects each time because the force engine mutates nodes and links. */
+  const aspect = Math.round((size.w / Math.max(size.h, 1)) * 4) / 4 // quantised so small resizes do not re-lay-out
   const { data, columns } = useMemo(() => {
     const links0 = run.relationships.filter((r) => !hiddenRels.has(r.relationship_type) && run.byId.has(r.source_entity_id) && run.byId.has(r.target_entity_id))
     const touched = new Set(links0.flatMap((r) => [r.source_entity_id, r.target_entity_id]))
@@ -92,10 +171,13 @@ export default function GraphView() {
 
     const nodes = ents.map((e) => ({ id: e.entity_id, name: e.canonical_name, type: typeKey(e.entity_type), deg: run.degree.get(e.entity_id) || 0 }))
     const cols = []
+    const edgesKept = links0.filter((r) => keep.has(r.source_entity_id) && keep.has(r.target_entity_id))
     if (layout === "layered") {
+      const ROWS = pickRows(nodes, aspect)
+      const order = orderColumns(nodes, edgesKept, ROWS)
       let cursor = 0
       for (const t of TYPE_ORDER) {
-        const list = nodes.filter((n) => n.type === t).sort((a, b) => b.deg - a.deg || a.name.localeCompare(b.name))
+        const list = order.get(t) || []
         if (!list.length) continue
         const subs = Math.ceil(list.length / ROWS)
         list.forEach((n, i) => {
@@ -108,16 +190,15 @@ export default function GraphView() {
     }
 
     const seen = new Map()
-    const links = links0
-      .filter((r) => keep.has(r.source_entity_id) && keep.has(r.target_entity_id))
-      .map((r) => {
-        const pair = [r.source_entity_id, r.target_entity_id].sort().join("|")
-        const k = seen.get(pair) || 0
-        seen.set(pair, k + 1)
-        return { source: r.source_entity_id, target: r.target_entity_id, type: r.relationship_type, nth: k }
-      })
+    const links = edgesKept.map((r) => {
+      const pair = [r.source_entity_id, r.target_entity_id].sort().join("|")
+      const k = seen.get(pair) || 0
+      seen.set(pair, k + 1)
+      return { source: r.source_entity_id, target: r.target_entity_id, type: r.relationship_type, nth: k }
+    })
+    if (layout === "layered") assignPorts(nodes, links)
     return { data: { nodes, links }, columns: cols }
-  }, [run.entities, run.relationships, run.byId, run.degree, hiddenTypes, hiddenRels, hideIsolated, layout])
+  }, [run.entities, run.relationships, run.byId, run.degree, hiddenTypes, hiddenRels, hideIsolated, layout, aspect])
 
   const focusId = hoverId || selectedId
   const focus = useMemo(() => {
@@ -132,7 +213,19 @@ export default function GraphView() {
     return s
   }, [focusId, data])
 
-  const fit = useCallback(() => fgRef.current?.zoomToFit(400, 100), [])
+  /** Fit the real node rectangles (and column headers) to the canvas; zoomToFit only knows node centres. */
+  const fit = useCallback(() => {
+    const fg = fgRef.current
+    const ns = data.nodes.filter((n) => n.x != null)
+    if (!fg || !ns.length) return
+    const x0 = Math.min(...ns.map((n) => n.x)) - NODE_W / 2 - 24
+    const x1 = Math.max(...ns.map((n) => n.x)) + NODE_W / 2 + 24
+    const y0 = Math.min(...ns.map((n) => n.y)) - NODE_H / 2 - 104
+    const y1 = Math.max(...ns.map((n) => n.y)) + NODE_H / 2 + 36
+    const k = Math.min(size.w / (x1 - x0), size.h / (y1 - y0), 2)
+    fg.centerAt((x0 + x1) / 2, (y0 + y1) / 2, 400)
+    fg.zoom(k, 400)
+  }, [data, size.w, size.h])
 
   // configure forces and re-fit whenever the layout changes
   useEffect(() => {
@@ -225,20 +318,26 @@ export default function GraphView() {
     const color = relStyle(link.type).hex
     const lit = focus ? s.id === focusId || t.id === focusId : false
     const dim = focus && !lit
-    const dx = t.x - s.x
-    const dy = t.y - s.y
+    const ported = layout === "layered" && link.sPort && link.tPort
+    const pa = ported ? portPoint(s, link.sPort) : null
+    const pb = ported ? portPoint(t, link.tPort) : null
+    const dx = (pb ? pb.x : t.x) - (pa ? pa.x : s.x)
+    const dy = (pb ? pb.y : t.y) - (pa ? pa.y : s.y)
     const len = Math.hypot(dx, dy) || 1
-    const curv = 0.16 + link.nth * 0.14
-    const mx = (s.x + t.x) / 2
-    const my = (s.y + t.y) / 2
+    const sameColumn = ported && (link.sPort.side === "t" || link.sPort.side === "b")
+    const curv = sameColumn ? Math.min(0.9, 90 / len + 0.1) : 0.12 + link.nth * 0.14
+    const mx = ((pa ? pa.x : s.x) + (pb ? pb.x : t.x)) / 2
+    const my = ((pa ? pa.y : s.y) + (pb ? pb.y : t.y)) / 2
     const cx = mx + (-dy / len) * len * curv
     const cy = my + (dx / len) * len * curv
-    const a = rectEdge(s.x, s.y, cx, cy)
-    const b = rectEdge(t.x, t.y, cx, cy)
+    const a = pa || rectEdge(s.x, s.y, cx, cy)
+    const b = pb || rectEdge(t.x, t.y, cx, cy)
 
-    ctx.globalAlpha = dim ? 0.08 : lit ? 1 : 0.55
+    // many edges: keep them faint until a node is hovered or selected
+    const dense = data.links.length > 30
+    ctx.globalAlpha = dim ? 0.05 : lit ? 1 : dense ? Math.max(0.07, 1.3 / Math.sqrt(data.links.length)) : 0.55
     ctx.strokeStyle = color
-    ctx.lineWidth = lit ? 2.2 : 1.4
+    ctx.lineWidth = lit ? 2.2 : dense ? 1 : 1.4
     ctx.beginPath()
     ctx.moveTo(a.x, a.y)
     ctx.quadraticCurveTo(cx, cy, b.x, b.y)
