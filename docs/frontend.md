@@ -24,10 +24,11 @@ npm run lint
 |---|---|---|
 | `/` | `Home.jsx` | KPI strip, extraction-quality trend from evalkit history (per dataset, hover shows the git sha), recent runs, latest evaluation per dataset |
 | `/runs` | `Runs.jsx` | Sortable, filterable run table (cost, time, type mix); evaluation batches (`<batch>__<doc>`) group into expandable rows |
+| `/runs/compare?a=&b=` | `Compare.jsx` | Diff of two runs: entities (matched on normalised name or alias) and relationships (matched endpoint pair, then type) as added / removed / retyped / unchanged, with cost and time deltas. Tick two runs on `/runs`, or use Compare in a run header |
 | `/runs/:id` | `RunDetail.jsx` | Run header, composition bar, entities as a **Sheet** (grid) or **Cards**, entity inspector |
 | `/runs/:id/relationships` | `Relationships.jsx` | Relationship **Sheet** and an **adjacency Matrix**, evidence panel |
 | `/runs/:id/document` | `Document.jsx` | Outline / paper-style reader / inspector panes, per-type highlight toggles, citation minimap |
-| `/runs/:id/graph` | `GraphView.jsx` | Layered (default) or force graph, filters, search, inspector, PNG export |
+| `/runs/:id/graph` | `GraphView.jsx` | Layered (default) or force graph, filters, search, inspector, PNG export. Layered mode orders each type column by neighbour barycentre, picks rows per column from the canvas aspect ratio, spreads edge ends over per-node ports and fades edges until hover when the graph is dense |
 | `/uploads`, `/uploads/new` | `Uploads.jsx`, `UploadNew.jsx` | File list and drop zone (`.txt .md .pdf .docx`) |
 | `/runs/creating` | `RunCreating.jsx` | Progress stepper; polls the run and shows failures |
 
@@ -37,6 +38,7 @@ npm run lint
 - `components/EntityInspector.jsx`: aliases, every citation (links into the document), incoming/outgoing relationships. Used by entities, document and graph views.
 - `components/RunHeader.jsx` / `RunNav.jsx` / `RunGate.jsx`: run title and provenance, the view tabs, and loading/failed/pending states.
 - `components/kit.jsx`: `PageHeader`, `StatTile`, `Sparkline`, `TypeBadge`, `RelBadge`, `TypeBar`, `StatusPill`, `EmptyState`, skeletons.
+- `lib/compare.js`: pure run-diff logic (`compareRuns`), independent of React.
 - `lib/entities.js`: type and relationship palettes (`TYPE_STYLE`, `REL_STYLE`), citation helpers, formatters. `lib/useRun.js`: one run's payload with entity lookup and relationship degree.
 
 ## Data flow
@@ -47,6 +49,6 @@ npm run lint
 
 ## Known rough edges
 
-- The production bundle is a single ~1 MB chunk (no code splitting yet).
+- Pages load lazily (route-level code splitting); the entry bundle is ~330 kB (gzip ~106 kB), the graph view ~200 kB.
 - The document page highlights from citation offsets; runs with no anchored citations fall back to name matching.
 - Lint reports pre-existing errors in the shadcn primitives, `main.jsx` and `vite.config.js`; the build passes. Details in [`tests/known-issues.md`](tests/known-issues.md).
