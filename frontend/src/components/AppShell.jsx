@@ -16,6 +16,7 @@ const VIEW_LABEL = { relationships: "Relationships", document: "Document", graph
 
 function crumbs(pathname) {
   const parts = pathname.split("/").filter(Boolean)
+  if (parts[0] === "runs" && parts[1] === "compare") return [{ label: "Runs", to: "/runs" }, { label: "Compare" }]
   if (parts[0] === "runs" && parts[1] && parts[1] !== "creating") {
     const out = [{ label: "Runs", to: "/runs" }, { label: parts[1], to: `/runs/${parts[1]}`, mono: true }]
     out.push({ label: VIEW_LABEL[parts[2]] || "Entities" })

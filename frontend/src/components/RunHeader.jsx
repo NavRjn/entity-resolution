@@ -1,4 +1,5 @@
-import { Download } from "lucide-react"
+import { Link } from "react-router-dom"
+import { Download, GitCompareArrows } from "lucide-react"
 
 import RunNav from "@/components/RunNav"
 import { PageHeader, StatusPill } from "@/components/kit"
@@ -27,6 +28,9 @@ export default function RunHeader({ runId, summary, counts }) {
         actions={
           <>
             {s.status && <StatusPill status={s.status} />}
+            <Button asChild variant="outline" size="sm">
+              <Link to={`/runs/compare?a=${runId}`}><GitCompareArrows /> Compare</Link>
+            </Button>
             <Button asChild variant="outline" size="sm">
               <a href={`${API}/api/runs/${runId}/export.xlsx`}><Download /> Excel register</a>
             </Button>

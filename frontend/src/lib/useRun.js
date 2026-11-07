@@ -3,8 +3,8 @@ import { useApi } from "@/lib/api"
 
 /** One run: full payload plus header summary, with lookups the views share (entity by id, relationship degree). */
 export function useRun(runId) {
-  const full = useApi(`/api/runs/${runId}`)
-  const sum = useApi(`/api/runs/${runId}/summary`)
+  const full = useApi(runId ? `/api/runs/${runId}` : null)
+  const sum = useApi(runId ? `/api/runs/${runId}/summary` : null)
   const data = full.data
 
   const entities = useMemo(() => data?.entities || [], [data])

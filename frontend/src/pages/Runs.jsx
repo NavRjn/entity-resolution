@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState } from "react"
 import { Link, useNavigate } from "react-router-dom"
-import { ArrowDown, ArrowUp, ChevronRight, ListChecks, Plus, Search } from "lucide-react"
+import { ArrowDown, ArrowUp, ChevronRight, GitCompareArrows, ListChecks, Plus, Search } from "lucide-react"
 
 import { Page } from "@/components/AppShell"
 import { EmptyState, ErrorNote, PageHeader, PageSkeleton, StatusPill, TypeBar } from "@/components/kit"
@@ -10,6 +10,7 @@ import { batchOf, fmtCost, fmtDate, fmtSecs, runDate } from "@/lib/entities"
 import { cn } from "@/lib/utils"
 
 const COLS = [
+  { key: "pick", label: "", nosort: true },
   { key: "status", label: "Status" },
   { key: "name", label: "Run" },
   { key: "dataset", label: "Dataset · backend" },
@@ -36,6 +37,8 @@ export default function Runs() {
   const [grouped, setGrouped] = useState(true)
   const [sort, setSort] = useState({ key: "date", dir: "desc" })
   const [open, setOpen] = useState({})
+  const [picked, setPicked] = useState([])
+  const pick = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p.slice(-1), id]))
 
   const runs = useMemo(() => data || [], [data])
   const datasets = useMemo(() => [...new Set(runs.map((r) => r.dataset).filter(Boolean))].sort(), [runs])
@@ -91,6 +94,11 @@ export default function Runs() {
       onClick={() => r.status === "completed" && navigate(`/runs/${r.run_id}`)}
       className={cn("border-b transition-colors last:border-0", r.status === "completed" && "cursor-pointer hover:bg-accent/50")}
     >
+      <td className="w-8 px-3 py-2" onClick={(e) => e.stopPropagation()}>
+        {r.status === "completed" && (
+          <input type="checkbox" checked={picked.includes(r.run_id)} onChange={() => pick(r.run_id)} aria-label={`Select ${r.run_id} for comparison`} className="accent-[var(--primary)]" />
+        )}
+      </td>
       <td className="px-3 py-2"><StatusPill status={r.status} /></td>
       <td className={cn("max-w-[22rem] px-3 py-2", indent && "pl-9")}>
         <div className="truncate font-medium">{r.source_name || r.run_id}</div>
@@ -114,7 +122,14 @@ export default function Runs() {
         eyebrow="History"
         title="Runs"
         description={`${runs.length} runs. Click a completed run to inspect its entities, relationships, document and graph.`}
-        actions={<Button asChild><Link to="/uploads/new"><Plus /> New analysis</Link></Button>}
+        actions={
+          <>
+            <Button asChild variant="outline" disabled={picked.length !== 2}>
+              {picked.length === 2 ? <Link to={`/runs/compare?a=${picked[0]}&b=${picked[1]}`}><GitCompareArrows /> Compare 2 selected</Link> : <span aria-disabled className="pointer-events-none opacity-50"><GitCompareArrows /> Tick two runs to compare</span>}
+            </Button>
+            <Button asChild><Link to="/uploads/new"><Plus /> New analysis</Link></Button>
+          </>
+        }
       />
 
       <div className="flex flex-wrap items-center gap-2">
@@ -169,7 +184,7 @@ export default function Runs() {
                 g.batch ? (
                   <Fragment key={g.batch}>
                     <tr className="cursor-pointer border-b bg-muted/30 hover:bg-muted/60" onClick={() => setOpen((o) => ({ ...o, [g.batch]: !o[g.batch] }))}>
-                      <td colSpan={2} className="px-3 py-2">
+                      <td colSpan={3} className="px-3 py-2">
                         <span className="inline-flex items-center gap-1.5 font-medium">
                           <ChevronRight className={cn("size-4 text-muted-foreground transition-transform", open[g.batch] && "rotate-90")} />
                           <span className="font-mono text-xs">{g.batch}</span>
