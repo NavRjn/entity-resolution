@@ -93,6 +93,32 @@ export function anchoredCitations(entity) {
     .filter((c) => c.end_char > c.start_char)
 }
 
+/** Non-overlapping, validated highlight ranges: [{start, end, entity, cite}] sorted by position. */
+export function buildSpans(text, entities, range) {
+  const all = []
+  for (const entity of entities) {
+    for (const c of anchoredCitations(entity)) {
+      if (c.end_char <= text.length && text.slice(c.start_char, c.end_char) === c.quote) {
+        all.push({ start: c.start_char, end: c.end_char, entity, cite: c.index })
+      }
+    }
+  }
+  all.sort((a, b) => a.start - b.start || b.end - b.start - (a.end - a.start))
+  const spans = []
+  let edge = -1
+  for (const s of all) {
+    if (s.start >= edge) {
+      spans.push(s)
+      edge = s.end
+    }
+  }
+  if (!range) return spans
+  const [rs, re] = range
+  return [...spans.filter((s) => s.end <= rs || s.start >= re), { start: rs, end: re, range: true }].sort(
+    (a, b) => a.start - b.start
+  )
+}
+
 export function citationLabel(c) {
   if (c.match === "verbatim") return "exact quote"
   if (c.match === "name_search") return "name match"

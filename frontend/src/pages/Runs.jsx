@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUp, ChevronRight, GitCompareArrows, ListChecks, Plus, S
 import { Page } from "@/components/AppShell"
 import { EmptyState, ErrorNote, PageHeader, PageSkeleton, StatusPill, TypeBar } from "@/components/kit"
 import { Button } from "@/components/ui/button"
-import { useApi } from "@/lib/api"
+import { STATIC, useApi } from "@/lib/api"
 import { batchOf, fmtCost, fmtDate, fmtSecs, runDate } from "@/lib/entities"
 import { cn } from "@/lib/utils"
 
@@ -127,7 +127,7 @@ export default function Runs() {
             <Button asChild variant="outline" disabled={picked.length !== 2}>
               {picked.length === 2 ? <Link to={`/runs/compare?a=${picked[0]}&b=${picked[1]}`}><GitCompareArrows /> Compare 2 selected</Link> : <span aria-disabled className="pointer-events-none opacity-50"><GitCompareArrows /> Tick two runs to compare</span>}
             </Button>
-            <Button asChild><Link to="/uploads/new"><Plus /> New analysis</Link></Button>
+            {!STATIC && <Button asChild><Link to="/uploads/new"><Plus /> New analysis</Link></Button>}
           </>
         }
       />

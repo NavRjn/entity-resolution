@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from "react-router-dom"
 import { Dialog } from "radix-ui"
 import { CornerDownLeft, FileText, GitFork, Home, ListChecks, Search, Table2, Upload, Users } from "lucide-react"
 
-import { getJSON } from "@/lib/api"
+import { STATIC, getJSON } from "@/lib/api"
 import { citationLink, anchoredCitations, typeStyle } from "@/lib/entities"
 
 /** Ctrl/Cmd+K quick switcher: pages, runs, and (inside a run) its entities. Hand-rolled on the radix Dialog. */
@@ -49,15 +49,20 @@ function PaletteBody({ close }) {
     const pages = [
       { id: "p-home", group: "Go to", label: "Overview", icon: Home, to: "/" },
       { id: "p-runs", group: "Go to", label: "Runs", icon: ListChecks, to: "/runs" },
-      { id: "p-uploads", group: "Go to", label: "Uploads", icon: Upload, to: "/uploads" },
-      { id: "p-new", group: "Go to", label: "New analysis", icon: Upload, to: "/uploads/new" },
+      ...(STATIC
+        ? []
+        : [
+            { id: "p-uploads", group: "Go to", label: "Uploads", icon: Upload, to: "/uploads" },
+            { id: "p-new", group: "Go to", label: "New analysis", icon: Upload, to: "/uploads/new" },
+          ]),
     ]
     if (inRun) {
       pages.push(
         { id: "r-ent", group: "This run", label: "Entities", icon: Users, to: `/runs/${inRun}` },
         { id: "r-rel", group: "This run", label: "Relationships", icon: Table2, to: `/runs/${inRun}/relationships` },
         { id: "r-doc", group: "This run", label: "Document", icon: FileText, to: `/runs/${inRun}/document` },
-        { id: "r-graph", group: "This run", label: "Graph", icon: GitFork, to: `/runs/${inRun}/graph` }
+        { id: "r-graph", group: "This run", label: "Graph", icon: GitFork, to: `/runs/${inRun}/graph` },
+        { id: "r-replay", group: "This run", label: "Replay", icon: GitFork, to: `/runs/${inRun}/replay` }
       )
     }
     const ents = inRun

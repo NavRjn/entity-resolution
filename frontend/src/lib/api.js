@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react"
 
-export const API = "http://localhost:8000"
+/** Static demo build (VITE_STATIC=1): GETs read pre-exported files (scripts/export_demo.py) under /demo-data, and nothing can be uploaded or run. */
+export const STATIC = import.meta.env.VITE_STATIC === "1"
+
+export const API = STATIC ? "/demo-data" : import.meta.env.VITE_API || "http://localhost:8000"
 
 export async function getJSON(path) {
-  const r = await fetch(`${API}${path}`)
+  const r = await fetch(STATIC ? `${API}${path}.json` : `${API}${path}`)
   if (!r.ok) {
     const detail = await r.json().catch(() => ({}))
     throw new Error(detail.detail || `Request failed (${r.status})`)

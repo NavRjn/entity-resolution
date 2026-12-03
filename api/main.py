@@ -152,6 +152,8 @@ def _run_summary(run_dir: Path) -> dict:
         "n_relationships": len(relationships) if relationships is not None else None,
         "types": types,
         "cost_usd": llm.get("cost_usd"),
+        "llm_calls": llm.get("calls"),
+        "tokens": (llm.get("prompt_tokens") or 0) + (llm.get("completion_tokens") or 0) if llm else None,
         "latency_s": ops.get("latency_s"),
         "backend": ops.get("backend"),
         "dataset": (ops.get("meta") or {}).get("dataset"),

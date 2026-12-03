@@ -1,5 +1,5 @@
 import { Link, useLocation } from "react-router-dom"
-import { FileText, GitFork, Table2, Users } from "lucide-react"
+import { FileText, GitFork, PlayCircle, Table2, Users } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 
@@ -8,16 +8,18 @@ const TABS = [
   { key: "relationships", label: "Relationships", icon: Table2, to: (id) => `/runs/${id}/relationships` },
   { key: "document", label: "Document", icon: FileText, to: (id) => `/runs/${id}/document` },
   { key: "graph", label: "Graph", icon: GitFork, to: (id) => `/runs/${id}/graph` },
+  { key: "replay", label: "Replay", icon: PlayCircle, to: (id) => `/runs/${id}/replay` },
 ]
 
 function activeKey(pathname) {
   if (pathname.endsWith("/relationships")) return "relationships"
   if (pathname.endsWith("/document")) return "document"
   if (pathname.endsWith("/graph")) return "graph"
+  if (pathname.endsWith("/replay")) return "replay"
   return "entities"
 }
 
-/** The one tab bar shared by the four run views, so every view links to every other. */
+/** The one tab bar shared by the run views, so every view links to every other. */
 export default function RunNav({ runId, counts = {}, className = "" }) {
   const active = activeKey(useLocation().pathname)
 

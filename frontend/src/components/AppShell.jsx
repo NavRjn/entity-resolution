@@ -3,16 +3,17 @@ import { Link, NavLink, useLocation } from "react-router-dom"
 import { ChevronRight, Command, Home, ListChecks, Moon, Plus, Scale, Sun, Upload } from "lucide-react"
 
 import CommandPalette from "@/components/CommandPalette"
+import { STATIC } from "@/lib/api"
 import { useTheme } from "@/lib/theme"
 import { cn } from "@/lib/utils"
 
 const NAV = [
   { to: "/", label: "Overview", icon: Home, end: true },
   { to: "/runs", label: "Runs", icon: ListChecks },
-  { to: "/uploads", label: "Uploads", icon: Upload, end: true },
-]
+  !STATIC && { to: "/uploads", label: "Uploads", icon: Upload, end: true },
+].filter(Boolean)
 
-const VIEW_LABEL = { relationships: "Relationships", document: "Document", graph: "Graph" }
+const VIEW_LABEL = { relationships: "Relationships", document: "Document", graph: "Graph", replay: "Replay" }
 
 function crumbs(pathname) {
   const parts = pathname.split("/").filter(Boolean)
@@ -58,14 +59,16 @@ export default function AppShell({ children }) {
           </span>
         </Link>
 
-        <div className="px-3">
-          <Link
-            to="/uploads/new"
-            className="flex h-8 items-center justify-center gap-1.5 rounded-lg bg-primary text-sm font-medium text-primary-foreground transition hover:opacity-90"
-          >
-            <Plus className="size-4" /> New analysis
-          </Link>
-        </div>
+        {!STATIC && (
+          <div className="px-3">
+            <Link
+              to="/uploads/new"
+              className="flex h-8 items-center justify-center gap-1.5 rounded-lg bg-primary text-sm font-medium text-primary-foreground transition hover:opacity-90"
+            >
+              <Plus className="size-4" /> New analysis
+            </Link>
+          </div>
+        )}
 
         <nav className="mt-4 flex flex-col gap-0.5 px-3" aria-label="Main">
           {NAV.map(({ to, label, icon: Icon, end }) => (
@@ -146,6 +149,11 @@ export default function AppShell({ children }) {
           </div>
         </header>
 
+        {STATIC && (
+          <div className="shrink-0 border-b bg-amber-50 px-4 py-1.5 text-center text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+            Demo: read-only results of recorded runs on synthetic and public documents. Nothing you do here is uploaded.
+          </div>
+        )}
         <main className="scroll-thin min-h-0 flex-1 overflow-auto">{children}</main>
       </div>
 

@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
-import { ArrowRight, FileSearch, Plus } from "lucide-react"
+import { ArrowRight, FileSearch, PlayCircle, Plus } from "lucide-react"
 
 import { Page } from "@/components/AppShell"
 import TrendChart from "@/components/TrendChart"
 import { EmptyState, ErrorNote, PageHeader, PageSkeleton, StatTile, StatusPill, TypeBar } from "@/components/kit"
 import { Button } from "@/components/ui/button"
-import { useApi } from "@/lib/api"
+import { STATIC, useApi } from "@/lib/api"
 import { fmtCost, fmtDate, fmtPct, runDate } from "@/lib/entities"
 
 const SERIES = [
@@ -45,7 +45,7 @@ export default function Home() {
     return (
       <Page>
         <ErrorNote error={overview.error || runsReq.error} />
-        <p className="text-sm text-muted-foreground">Is the API running? <code>uv run python -m uvicorn api.main:app --reload</code></p>
+        {!STATIC && <p className="text-sm text-muted-foreground">Is the API running? <code>uv run python -m uvicorn api.main:app --reload</code></p>}
       </Page>
     )
   }
@@ -69,12 +69,16 @@ export default function Home() {
 
   return (
     <Page>
-      <PageHeader
-        eyebrow="Overview"
-        title="Workspace"
-        description="Everything the pipeline has produced, and how extraction quality is trending."
-        actions={<Button asChild><Link to="/uploads/new"><Plus /> New analysis</Link></Button>}
-      />
+      {STATIC ? (
+        <DemoIntro runs={runs} />
+      ) : (
+        <PageHeader
+          eyebrow="Overview"
+          title="Workspace"
+          description="Everything the pipeline has produced, and how extraction quality is trending."
+          actions={<Button asChild><Link to="/uploads/new"><Plus /> New analysis</Link></Button>}
+        />
+      )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <StatTile label="Runs" value={t.runs} hint={`${t.completed} completed${t.failed ? `, ${t.failed} failed` : ""}`} />
@@ -177,5 +181,35 @@ export default function Home() {
         </section>
       </div>
     </Page>
+  )
+}
+
+/** Demo build only: what the tool does and where to start. */
+function DemoIntro({ runs }) {
+  const flagship = (runs || [])[0]
+  return (
+    <section className="rounded-xl border bg-card p-6 shadow-xs">
+      <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">Demo</div>
+      <h1 className="mt-1 text-2xl font-semibold tracking-tight">Who is who in your documents, with evidence for every claim</h1>
+      <p className="mt-2 max-w-3xl text-sm text-muted-foreground">
+        The pipeline reads legal and insurance documents, extracts people, companies, agreements and assets, merges their aliases into one
+        entity each, and links them with typed relationships (controls, represents, participates in, transfers to, governs). Every entity
+        carries a verbatim quote that is checked against the source, so an analyst can verify each finding in one click.
+      </p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        {flagship && (
+          <Button asChild>
+            <Link to={`/runs/${flagship.run_id}/replay`}><PlayCircle /> Watch a run: {flagship.source_name}</Link>
+          </Button>
+        )}
+        <Button asChild variant="outline">
+          <Link to="/runs">Browse all runs</Link>
+        </Button>
+      </div>
+      <p className="mt-4 text-xs text-muted-foreground">
+        Runs shown here are recorded results on synthetic or openly licensed documents. Quality figures below come from small evaluation
+        samples and are indicative, not benchmarks.
+      </p>
+    </section>
   )
 }
